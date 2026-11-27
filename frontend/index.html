@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Mầm Từ</title>
+  <meta name="description" content="Mầm Từ — Nhập từ qua ảnh OCR, học từ 3 lượt, luyện đọc BE/AE và Shadowing hằng ngày." />
+
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Mầm Từ" />
+  <meta name="theme-color" content="#15803d" />
+
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+
+  <link rel="stylesheet" href="/styles/mam-tu.css" />
+</head>
+<body>
+  <!-- Vùng thông báo cho trình đọc màn hình -->
+  <div id="sr-announcer" class="sr-only" aria-live="polite"></div>
+
+  <!-- ==================== MÀN ĐĂNG NHẬP / ĐĂNG KÝ PHIÊN TÀI KHOẢN ==================== -->
+  <main id="auth-gate" class="main-area hidden" style="max-width: 440px; padding-top: 48px;">
+    <div class="panel stack-md">
+      <div class="app-brand" style="border-bottom: none; padding: 0; margin: 0;">
+        <span class="app-brand-dot" aria-hidden="true">M</span>
+        <h1 class="app-brand-name">Mầm Từ</h1>
+      </div>
+      <p style="margin: 0; color: var(--text-secondary); font-size: 0.95rem;">
+        Đăng nhập cùng một tài khoản trên máy tính và iPhone để giữ chung sổ từ và tiến độ học.
+      </p>
+
+      <div class="action-group" role="tablist" aria-label="Chế độ tài khoản">
+        <button id="tab-auth-login" type="button" class="btn toggle-pill" aria-pressed="true">Đăng nhập</button>
+        <button id="tab-auth-register" type="button" class="btn toggle-pill" aria-pressed="false">Tạo tài khoản</button>
+      </div>
+
+      <form id="auth-form" class="stack-md" novalidate>
+        <div>
+          <label class="field-label" for="auth-email">Email</label>
+          <input id="auth-email" type="email" autocomplete="email" required class="input" placeholder="ban@example.com" />
+        </div>
+        <div>
+          <label class="field-label" for="auth-password">Mật khẩu (tối thiểu 6 ký tự)</label>
+          <input id="auth-password" type="password" autocomplete="current-password" required class="input" placeholder="••••••" />
+        </div>
+        <div id="auth-error" class="inline-msg error hidden" role="alert"></div>
+        <button id="btn-auth-submit" type="submit" class="btn btn-primary btn-full">Đăng nhập</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- ==================== KHUNG ỨNG DỤNG CHÍNH ==================== -->
+  <div id="app-shell" class="app-layout hidden">
+    <!-- Điều hướng bên trái trên Desktop -->
+    <aside class="sidebar-nav" aria-label="Điều hướng chính">
+      <div class="app-brand">
+        <span class="app-brand-dot" aria-hidden="true">M</span>
+        <span class="app-brand-name">Mầm Từ</span>
+      </div>
+      <button type="button" class="nav-link" data-route="import" aria-current="page">Nhập từ</button>
+      <button type="button" class="nav-link" data-route="lessons">Buổi học</button>
+      <button type="button" class="nav-link" data-route="shadowing">Shadowing</button>
+      <button type="button" class="nav-link" data-route="sync">Đồng bộ</button>
+    </aside>
+
+    <main class="main-area">
+      <div class="mobile-brand-bar">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span class="app-brand-dot" aria-hidden="true">M</span>
+          <strong style="font-size: 1.05rem;">Mầm Từ</strong>
+        </div>
+        <span id="mobile-sync-indicator" style="font-size: 0.82rem; font-weight: 700; color: var(--text-muted);">Đã đồng bộ</span>
+      </div>
+
+      <!-- ========================================================
+           MÀN 1: NHẬP TỪ (Dán ảnh · Chọn ảnh · Gõ từ)
+           ======================================================== -->
+      <section id="screen-import" class="stack-md" aria-labelledby="heading-import">
+        <div class="screen-header">
+          <h1 id="heading-import" class="screen-title">Nhập từ</h1>
+          <div class="action-group">
+            <button id="btn-paste-image" type="button" class="btn">Dán ảnh</button>
+            <label for="file-choose-image" class="btn" tabindex="0" id="lbl-choose-image">Chọn ảnh</label>
+            <input id="file-choose-image" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif" class="sr-only" />
+            <button id="btn-manual-mode" type="button" class="btn">Gõ từ</button>
+          </div>
+        </div>
+
+        <div id="import-feedback" class="inline-msg hidden" role="alert"></div>
+
+        <!-- Xem trước ảnh & trạng thái OCR -->
+        <div id="image-preview-panel" class="panel stack-sm hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <strong id="image-meta-label" style="font-size: 0.9rem;">Ảnh đã chọn</strong>
+            <button id="btn-ocr-retry" type="button" class="btn hidden">Thử lại nhận dạng</button>
+          </div>
+          <img id="image-preview-el" class="ocr-preview-img" alt="Xem trước ảnh nhận dạng từ vựng" />
+        </div>
+
+        <!-- Khung gõ từ thủ công nhiều dòng -->
+        <div id="manual-input-panel" class="panel stack-sm">
+          <label class="field-label" for="manual-words-textarea">Gõ hoặc dán danh sách từ / cụm từ (mỗi dòng một mục hoặc phân cách bằng dấu phẩy)</label>
+          <textarea id="manual-words-textarea" class="textarea" placeholder="robust&#10;fragile&#10;make up one's mind"></textarea>
+          <div>
+            <button id="btn-parse-manual" type="button" class="btn">Tạo thẻ chọn xem lại</button>
+          </div>
+        </div>
+
+        <!-- Danh sách thẻ ứng viên từ vựng -->
+        <div id="candidates-panel" class="panel stack-md hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <strong id="selected-counter" aria-live="polite">Đã chọn 0/0</strong>
+            <div class="action-group">
+              <button id="btn-clear-selection" type="button" class="btn" style="min-height: 44px; padding: 6px 12px; font-size: 0.85rem;">Bỏ chọn hết</button>
+            </div>
+          </div>
+
+          <div id="candidates-list" class="candidates-wrap" role="group" aria-label="Ứng viên từ vựng"></div>
+
+          <!-- Mở văn bản OCR gốc để bổ sung, sửa, gộp/tách ứng viên -->
+          <details id="ocr-raw-details" class="stack-sm">
+            <summary style="cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center;">
+              Văn bản OCR gốc &amp; chỉnh sửa ứng viên
+            </summary>
+            <div class="stack-sm" style="padding-top: 6px;">
+              <label class="field-label" for="ocr-raw-textarea">Văn bản nhận dạng gốc (có thể sửa rồi tách lại)</label>
+              <textarea id="ocr-raw-textarea" class="textarea"></textarea>
+              <div class="action-group">
+                <button id="btn-reparse-ocr" type="button" class="btn">Tách lại từ văn bản gốc</button>
+              </div>
+
+              <div style="border-top: 1px solid var(--border); padding-top: 10px;" class="stack-sm">
+                <label class="field-label" for="extra-candidate-input">Bổ sung thêm từ / cụm từ hoặc sửa thẻ</label>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <input id="extra-candidate-input" type="text" class="input" style="flex: 1; min-width: 180px;" placeholder="Nhập từ hoặc cụm từ..." />
+                  <button id="btn-add-candidate" type="button" class="btn">Thêm thẻ</button>
+                  <button id="btn-merge-selected" type="button" class="btn" title="Gộp các thẻ đang chọn liền nhau thành một cụm từ">Gộp thẻ đã chọn</button>
+                  <button id="btn-split-selected" type="button" class="btn" title="Tách thẻ cụm từ đang chọn thành các từ đơn">Tách cụm đang chọn</button>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <div id="save-words-feedback" class="inline-msg hidden" role="alert"></div>
+
+          <!-- Một hành động chính duy nhất trên màn Nhập từ -->
+          <button id="btn-save-to-lesson" type="button" class="btn btn-primary btn-full">
+            Lưu vào buổi học
+          </button>
+        </div>
+      </section>
+
+      <!-- ========================================================
+           MÀN 2: BUỔI HỌC (Sổ từ → Học từ 3 lượt / Luyện đọc / Xuất Docs)
+           ======================================================== -->
+      <section id="screen-lessons" class="stack-md hidden" aria-labelledby="heading-lessons">
+        <!-- 2A: SỔ TỪ VỰNG THEO NGÀY -->
+        <div id="lessons-notebook-view" class="stack-md">
+          <div class="screen-header">
+            <h1 id="heading-lessons" class="screen-title">Buổi học</h1>
+            <div class="action-group">
+              <button id="btn-lessons-go-import" type="button" class="btn">Nhập từ</button>
+              <button id="btn-open-export" type="button" class="btn">Xuất kết quả</button>
+            </div>
+          </div>
+
+          <div id="lessons-empty-state" class="panel stack-sm hidden">
+            <div>Chưa có buổi học nào. Hãy sang mục <a href="#import" id="link-empty-go-import" style="color: var(--green); font-weight: 800; text-decoration: underline;">Nhập từ</a> để chọn và lưu từ mới.</div>
+            <div>
+              <button id="btn-empty-go-import" type="button" class="btn btn-primary">Nhập từ</button>
+            </div>
+          </div>
+
+          <div id="lessons-content-wrap" class="stack-md hidden">
+            <div id="lesson-date-tabs" class="date-tabs" role="tablist" aria-label="Danh sách ngày buổi học"></div>
+
+            <div class="panel stack-md">
+              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 12px;">
+                <div>
+                  <strong id="current-lesson-heading" style="font-size: 1.06rem;">Buổi học</strong>
+                  <div id="current-lesson-stats" style="font-size: 0.86rem; color: var(--text-muted);"></div>
+                </div>
+                <!-- Một hành động chính trên sổ buổi học -->
+                <button id="btn-study-all-lesson" type="button" class="btn btn-primary">Học từ buổi này</button>
+              </div>
+
+              <div id="notebook-words-list"></div>
+
+              <div id="dictionary-attribution" style="font-size: 0.78rem; color: var(--text-muted); padding-top: 8px; border-top: 1px solid var(--border);"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hộp thoại chọn chế độ Luyện (Học từ hoặc Luyện đọc) hoặc Sửa mục từ -->
+        <div id="word-action-panel" class="panel stack-md hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+            <strong id="word-action-title" style="font-size: 1.08rem;">Chọn nội dung luyện</strong>
+            <button id="btn-close-word-action" type="button" class="btn">Quay lại sổ</button>
+          </div>
+          <div class="action-group">
+            <button id="btn-go-study-item" type="button" class="btn btn-primary">Học từ (3 lượt nhớ lại)</button>
+            <button id="btn-go-voice-item" type="button" class="btn">Luyện đọc BE/AE</button>
+            <button id="btn-toggle-edit-word" type="button" class="btn">Bổ sung / sửa nội dung</button>
+          </div>
+
+          <!-- Biểu mẫu sửa nghĩa / IPA / câu ví dụ thủ công -->
+          <form id="edit-word-form" class="stack-sm hidden">
+            <div>
+              <label class="field-label" for="edit-meaning-vi">Nghĩa tiếng Việt</label>
+              <input id="edit-meaning-vi" type="text" class="input" placeholder="Nhập nghĩa tiếng Việt..." />
+            </div>
+            <div>
+              <label class="field-label" for="edit-meaning-en">Giải nghĩa tiếng Anh</label>
+              <input id="edit-meaning-en" type="text" class="input" placeholder="Giải nghĩa tiếng Anh..." />
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+              <div>
+                <label class="field-label" for="edit-ipa-gb">IPA (BE en-GB)</label>
+                <input id="edit-ipa-gb" type="text" class="input" placeholder="/.../" />
+              </div>
+              <div>
+                <label class="field-label" for="edit-ipa-us">IPA (AE en-US)</label>
+                <input id="edit-ipa-us" type="text" class="input" placeholder="/.../" />
+              </div>
+            </div>
+            <div>
+              <label class="field-label" for="edit-examples-text">Câu ví dụ (mỗi dòng 1 câu có chứa từ)</label>
+              <textarea id="edit-examples-text" class="textarea"></textarea>
+            </div>
+            <div id="edit-word-msg" class="inline-msg hidden" role="alert"></div>
+            <button type="submit" class="btn btn-primary">Lưu nội dung từ</button>
+          </form>
+        </div>
+
+        <!-- 2B: MÀN HỌC TỪ — NHỚ LẠI TRONG 3 LƯỢT (Ẩn toàn bộ sổ để không lộ đáp án) -->
+        <div id="lessons-study-view" class="panel stack-md hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+            <strong id="study-round-badge" style="font-size: 0.95rem; color: var(--green);">Lượt 1/3</strong>
+            <button id="btn-exit-study" type="button" class="btn" style="padding: 6px 12px;">Quay lại sổ</button>
+          </div>
+
+          <!-- Trường hợp mục từ chưa có nghĩa tiếng Việt phù hợp để hỏi -->
+          <div id="study-missing-data-box" class="stack-md hidden">
+            <div class="inline-msg warn">
+              Mục từ <strong id="study-missing-term"></strong> chưa có nghĩa tiếng Việt để đặt câu hỏi. Vui lòng bổ sung nghĩa hoặc quay lại xem từ.
+            </div>
+            <div>
+              <label class="field-label" for="study-quick-meaning-input">Bổ sung nghĩa tiếng Việt</label>
+              <input id="study-quick-meaning-input" type="text" class="input" placeholder="Nhập nghĩa tiếng Việt..." />
+            </div>
+            <button id="btn-save-quick-meaning" type="button" class="btn btn-primary btn-full">Lưu nghĩa và bắt đầu hỏi</button>
+          </div>
+
+          <!-- Khu vực câu hỏi duy nhất -->
+          <form id="study-question-form" class="stack-md" novalidate>
+            <div id="study-prompt-text" style="font-size: 1.15rem; font-weight: 700; line-height: 1.5;"></div>
+
+            <div>
+              <label class="sr-only" for="study-answer-input">Nhập từ hoặc cụm từ tiếng Anh</label>
+              <input id="study-answer-input" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" class="input" placeholder="Gõ từ hoặc cụm từ..." />
+            </div>
+
+            <div id="study-inline-feedback" class="inline-msg hidden" role="alert"></div>
+
+            <!-- Một hành động chính duy nhất: Kiểm tra (hoặc Thử lại khi sai) -->
+            <button id="btn-study-main-action" type="submit" class="btn btn-primary btn-full">Kiểm tra</button>
+          </form>
+
+          <!-- Trạng thái hoàn thành phiên hoặc chờ ôn lại sau khi ít mục -->
+          <div id="study-done-box" class="stack-md hidden">
+            <div id="study-done-message" class="inline-msg success"></div>
+            <button id="btn-study-finish-back" type="button" class="btn btn-primary btn-full">Về sổ buổi học</button>
+          </div>
+        </div>
+
+        <!-- 2C: MÀN LUYỆN ĐỌC BE/AE & ĐIỂM PHÁT ÂM (Mục 4) -->
+        <div id="lessons-voice-view" class="panel stack-md hidden">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+            <div>
+              <h2 id="voice-header-term" style="margin: 0; font-size: 1.35rem; font-weight: 800;"></h2>
+            </div>
+            <button id="btn-exit-voice" type="button" class="btn" style="padding: 6px 12px;">Quay lại sổ</button>
+          </div>
+
+          <!-- Chọn chế độ Đọc từ / Đọc trong câu & Giọng BE / AE -->
+          <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+            <div class="action-group" role="group" aria-label="Chế độ luyện đọc">
+              <button id="btn-vmode-word" type="button" class="btn toggle-pill" aria-pressed="true">Đọc từ</button>
+              <button id="btn-vmode-sentence" type="button" class="btn toggle-pill" aria-pressed="false">Đọc trong câu</button>
+            </div>
+
+            <div class="action-group" role="group" aria-label="Chọn giọng Anh-Anh hoặc Anh-Mỹ">
+              <button id="btn-vaccent-gb" type="button" class="btn toggle-pill" aria-pressed="false">BE (en-GB)</button>
+              <button id="btn-vaccent-us" type="button" class="btn toggle-pill" aria-pressed="true">AE (en-US)</button>
+            </div>
+          </div>
+
+          <!-- Khung hiển thị câu mẫu khi ở chế độ Đọc trong câu -->
+          <div id="voice-sentence-box" class="panel stack-sm hidden" style="background: var(--surface-muted);">
+            <div id="voice-sentence-display" style="font-size: 1.05rem; font-weight: 600; line-height: 1.55;"></div>
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+              <button id="btn-voice-change-example" type="button" class="btn" style="padding: 6px 12px; font-size: 0.86rem;">Đổi câu ví dụ</button>
+              <span id="voice-change-example-note" style="font-size: 0.8rem; color: var(--text-muted);"></span>
+            </div>
+          </div>
+
+          <!-- Nghe mẫu -->
+          <div class="action-group">
+            <button id="btn-voice-listen" type="button" class="btn">Nghe mẫu</button>
+            <span id="voice-audio-source-note" style="font-size: 0.82rem; color: var(--text-muted);"></span>
+          </div>
+
+          <div style="font-size: 0.8rem; color: var(--text-muted);">
+            Lưu ý: Chỉ khi bạn bấm Đọc thử, bản thu ngắn mới được gửi tới dịch vụ chấm điểm và không lưu bản ghi âm thô.
+          </div>
+
+          <div id="voice-feedback-msg" class="inline-msg hidden" role="alert"></div>
+
+          <!-- Điều khiển thu âm: Một hành động chính Đọc thử; khi đang thu hiện Dừng & Hủy -->
+          <div id="voice-record-controls" class="action-group">
+            <button id="btn-voice-record" type="button" class="btn btn-primary btn-full">Đọc thử</button>
+            <button id="btn-voice-stop" type="button" class="btn btn-primary hidden">Dừng và chấm</button>
+            <button id="btn-voice-cancel" type="button" class="btn btn-danger hidden">Hủy thu</button>
+          </div>
+
+          <!-- Kết quả chấm phát âm / khớp văn bản -->
+          <div id="voice-score-panel" class="panel stack-sm hidden" style="background: var(--surface-muted);">
+            <div id="voice-score-headline" style="font-size: 1.08rem; font-weight: 800;"></div>
+            <div id="voice-target-word-score" style="font-size: 0.9rem; font-weight: 600;"></div>
+            <div id="voice-word-breakdown" class="word-scores-row"></div>
+            <div id="voice-score-note" style="font-size: 0.82rem; color: var(--text-muted);"></div>
+          </div>
+        </div>
+
+        <!-- 2D: MÀN XUẤT KẾT QUẢ RA GOOGLE DOCS (Mục 6) -->
+        <div id="lessons-export-view" class="panel stack-md hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+            <h2 style="margin: 0; font-size: 1.2rem; font-weight: 800;">Xuất kết quả Google Docs</h2>
+            <button id="btn-exit-export" type="button" class="btn" style="padding: 6px 12px;">Quay lại sổ</button>
+          </div>
+
+          <div class="stack-sm">
+            <label class="field-label" for="export-lesson-select">Chọn ngày buổi học</label>
+            <select id="export-lesson-select" class="select"></select>
+          </div>
+
+          <div class="stack-sm">
+            <label class="field-label" for="export-recipient-gmail">Gmail người nhận (được cấp quyền Người xem riêng tư)</label>
+            <input id="export-recipient-gmail" type="email" class="input" placeholder="hocvien@gmail.com" />
+          </div>
+
+          <div id="export-account-info" class="inline-msg"></div>
+
+          <div class="action-group">
+            <button id="btn-connect-google" type="button" class="btn hidden">Kết nối tài khoản Google tạo tài liệu</button>
+            <button id="btn-export-preview" type="button" class="btn">Xem trước nội dung</button>
+          </div>
+
+          <div id="export-preview-box" class="stack-md hidden">
+            <div>
+              <span class="field-label">Bản xem trước tài liệu sẽ tạo</span>
+              <pre id="export-preview-pre" style="white-space: pre-wrap; word-break: break-word; background: var(--surface-muted); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; font-size: 0.86rem; max-height: 260px; overflow-y: auto; margin: 0;"></pre>
+            </div>
+            <!-- Hành động chính sau khi đã xem trước -->
+            <button id="btn-export-confirm" type="button" class="btn btn-primary btn-full">Xác nhận xuất Google Docs</button>
+          </div>
+
+          <div id="export-status-msg" class="inline-msg hidden" role="alert"></div>
+
+          <div id="export-result-actions" class="action-group hidden">
+            <a id="link-open-gdoc" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Mở Google Docs</a>
+            <button id="btn-retry-share-gdoc" type="button" class="btn hidden">Thử lại chia sẻ quyền xem</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================
+           MÀN 3: SHADOWING HẰNG NGÀY (Mục 4A)
+           ======================================================== -->
+      <section id="screen-shadowing" class="stack-md hidden" aria-labelledby="heading-shadowing">
+        <div id="shadowing-loading-msg" class="inline-msg hidden">Đang tải bài Shadowing hôm nay...</div>
+        <div id="shadowing-error-msg" class="inline-msg error hidden" role="alert"></div>
+
+        <div id="shadowing-main-wrap" class="stack-md hidden">
+          <!-- Phần đầu: Tên bài tiếng Anh, Câu i/N, Tiến độ nói n/N & dãy ô tiến độ -->
+          <div class="panel stack-sm">
+            <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+              <h1 id="heading-shadowing" class="screen-title" style="font-size: 1.2rem;"></h1>
+              <span id="shad-pos-counter" style="font-weight: 800; color: var(--green);">Câu 1/14</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 0.86rem; color: var(--text-muted);">
+              <span id="shad-topic-sub"></span>
+              <strong id="shad-spoken-progress">Tiến độ nói: 0/14</strong>
+            </div>
+
+            <!-- Dãy ô tiến độ 1..N tự xuống dòng -->
+            <div id="shad-progress-cells" class="progress-cells" role="list" aria-label="Tiến độ các câu trong bài"></div>
+
+            <!-- Chọn xem lại bài ngày cũ nếu có -->
+            <div id="shad-history-wrap" class="hidden" style="padding-top: 6px;">
+              <label class="field-label" for="shad-history-select" style="font-size: 0.8rem;">Bài theo ngày</label>
+              <select id="shad-history-select" class="select"></select>
+            </div>
+          </div>
+
+          <!-- Thanh điều khiển nghe mẫu chung (giữ giọng & tốc độ khi đổi bước) -->
+          <div class="panel" style="padding: 12px 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+              <div class="action-group">
+                <button id="btn-shad-listen" type="button" class="btn">Nghe</button>
+                <button id="btn-shad-gb" type="button" class="btn toggle-pill" aria-pressed="false">BE</button>
+                <button id="btn-shad-us" type="button" class="btn toggle-pill" aria-pressed="true">AE</button>
+                <button id="btn-shad-slow" type="button" class="btn toggle-pill" aria-pressed="false">Chậm</button>
+              </div>
+              <div class="action-group">
+                <button id="btn-shad-prev" type="button" class="btn" aria-label="Câu trước">← Trước</button>
+                <button id="btn-shad-next" type="button" class="btn" aria-label="Câu sau">Sau →</button>
+              </div>
+            </div>
+            <div id="shad-audio-note" style="font-size: 0.78rem; color: var(--text-muted); margin-top: 6px;"></div>
+          </div>
+
+          <!-- BƯỚC 1: NGHE VÀ GÕ LẠI -->
+          <div id="shad-step-1" class="panel stack-md">
+            <div style="font-weight: 800; color: var(--text-secondary);">Bước 1 · Nghe và gõ lại</div>
+
+            <!-- Vùng đối chiếu chỉ hiện dấu * theo độ dài từng từ hoặc từ đã khớp (KHÔNG có hộp thống kê) -->
+            <div id="shad-mask-box" class="mask-tokens-box" aria-live="polite"></div>
+
+            <div>
+              <label class="field-label" for="shad-type-input">Nghe và nhập lại câu bạn nghe được</label>
+              <textarea id="shad-type-input" rows="3" class="textarea" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Nhập câu tiếng Anh..."></textarea>
+              <div id="shad-type-msg" class="inline-msg hidden" style="margin-top: 8px;" role="alert"></div>
+            </div>
+
+            <!-- Nút Bỏ qua luôn đi sát cạnh Xem đáp án kể cả khi cả cặp xuống hàng -->
+            <div class="action-group">
+              <button id="btn-shad-check" type="button" class="btn btn-primary">Kiểm tra</button>
+              <button id="btn-shad-hint-word" type="button" class="btn">Gợi ý 1 từ</button>
+              <span class="pair-keep-together">
+                <button id="btn-shad-reveal" type="button" class="btn">Xem đáp án</button>
+                <button id="btn-shad-skip" type="button" class="btn">Bỏ qua</button>
+              </span>
+            </div>
+
+            <!-- Khung đáp án đầy đủ (chỉ mở khi chọn Xem đáp án hoặc đã khớp toàn bộ) -->
+            <div id="shad-revealed-box" class="stack-sm hidden" style="border-top: 1px solid var(--border); padding-top: 12px;">
+              <div id="shad-full-en" style="font-size: 1.04rem; font-weight: 800;"></div>
+              <div id="shad-full-vi" style="font-size: 0.94rem; color: var(--text-secondary);"></div>
+              <div id="shad-context-note" style="font-size: 0.82rem; color: var(--text-muted);"></div>
+              <div id="shad-review-tags" class="action-group hidden"></div>
+              <button id="btn-shad-to-step2" type="button" class="btn btn-primary btn-full">Sang Bước 2 · Shadowing</button>
+            </div>
+          </div>
+
+          <!-- BƯỚC 2: SHADOWING -->
+          <div id="shad-step-2" class="panel stack-md hidden">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="font-weight: 800; color: var(--text-secondary);">Bước 2 · Shadowing</span>
+              <button id="btn-shad-back-step1" type="button" class="btn" style="padding: 6px 12px; font-size: 0.85rem;">Bước 1</button>
+            </div>
+
+            <div class="panel" style="background: var(--surface-muted);">
+              <div id="shad-chunked-en" style="font-size: 1.1rem; font-weight: 700; line-height: 1.6;"></div>
+              <div id="shad-step2-vi" style="font-size: 0.9rem; color: var(--text-muted); margin-top: 6px;"></div>
+            </div>
+
+            <div class="action-group">
+              <button id="btn-shad-replay" type="button" class="btn">Nghe lại để nói đuổi theo</button>
+            </div>
+
+            <div id="shad-rec-msg" class="inline-msg hidden" role="alert"></div>
+
+            <div class="action-group">
+              <button id="btn-shad-record" type="button" class="btn btn-primary btn-full">Nói lại để chấm</button>
+              <button id="btn-shad-rec-stop" type="button" class="btn btn-primary hidden">Dừng</button>
+              <button id="btn-shad-rec-cancel" type="button" class="btn btn-danger hidden">Hủy</button>
+            </div>
+          </div>
+
+          <!-- BƯỚC 3: XEM ĐIỂM PHÁT ÂM TỪNG TỪ -->
+          <div id="shad-step-3" class="panel stack-md hidden">
+            <div style="font-weight: 800; color: var(--text-secondary);">Bước 3 · Kết quả lượt nói</div>
+
+            <div id="shad-step3-summary" style="font-size: 1.08rem; font-weight: 800;"></div>
+            <div id="shad-step3-words" class="word-scores-row"></div>
+            <div id="shad-step3-note" style="font-size: 0.84rem; color: var(--text-muted);"></div>
+
+            <div class="action-group">
+              <button id="btn-shad-retry-speak" type="button" class="btn">Luyện lại</button>
+              <button id="btn-shad-next-sentence" type="button" class="btn btn-primary">Câu tiếp theo →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================
+           MÀN 4: ĐỒNG BỘ (Chỉ giữ trạng thái, thời điểm cập nhật gần nhất & Thử lại — Mục 1)
+           ======================================================== -->
+      <section id="screen-sync" class="stack-md hidden" aria-labelledby="heading-sync">
+        <div class="screen-header">
+          <h1 id="heading-sync" class="screen-title">Đồng bộ</h1>
+        </div>
+
+        <div class="panel stack-md">
+          <div>
+            <span class="field-label">Trạng thái</span>
+            <div id="sync-status-text" style="font-size: 1.08rem; font-weight: 800;">Đã đồng bộ</div>
+          </div>
+
+          <div>
+            <span class="field-label">Cập nhật gần nhất</span>
+            <div id="sync-last-updated" style="font-size: 0.95rem; color: var(--text-secondary);">Chưa có dữ liệu</div>
+          </div>
+
+          <div>
+            <span class="field-label">Tài khoản đang dùng</span>
+            <div id="sync-account-email" style="font-size: 0.95rem; color: var(--text-secondary);"></div>
+          </div>
+
+          <div id="sync-error-box" class="inline-msg error hidden" role="alert"></div>
+
+          <div class="action-group">
+            <button id="btn-sync-retry" type="button" class="btn btn-primary hidden">Thử lại</button>
+            <button id="btn-toggle-api-keys" type="button" class="btn" aria-expanded="false">Nhập khóa API</button>
+            <button id="btn-logout" type="button" class="btn">Đăng xuất</button>
+          </div>
+
+          <!-- Khung nhập khóa API Gemini hoặc bất kỳ (lưu an toàn ở phía máy chủ) -->
+          <form id="sync-api-keys-panel" class="stack-md hidden" style="border-top: 1px solid var(--border); padding-top: 14px;" novalidate>
+            <div>
+              <label class="field-label" for="api-key-provider-select">Loại khóa API</label>
+              <select id="api-key-provider-select" class="select">
+                <option value="GEMINI_API_KEY">Gemini API (OCR ảnh &amp; Shadowing hằng ngày)</option>
+                <option value="AZURE_SPEECH_KEY">Azure Speech Key (Chấm phát âm 0–100 BE/AE)</option>
+                <option value="OXFORD_APP_KEY">Oxford Dictionaries Key</option>
+                <option value="CUSTOM">Khóa API bất kỳ khác (tự đặt tên biến)</option>
+              </select>
+            </div>
+
+            <div id="api-custom-name-wrap" class="hidden">
+              <label class="field-label" for="api-key-custom-name">Tên biến khóa API (ví dụ: OPENAI_API_KEY)</label>
+              <input id="api-key-custom-name" type="text" class="input" autocapitalize="characters" spellcheck="false" placeholder="TEN_KHOA_API" />
+            </div>
+
+            <div id="api-azure-extra-wrap" class="hidden">
+              <label class="field-label" for="api-key-azure-region">Vùng Azure (Region)</label>
+              <input id="api-key-azure-region" type="text" class="input" value="southeastasia" placeholder="southeastasia" />
+            </div>
+
+            <div id="api-oxford-extra-wrap" class="hidden">
+              <label class="field-label" for="api-key-oxford-id">Oxford App ID</label>
+              <input id="api-key-oxford-id" type="text" class="input" placeholder="Nhập Oxford App ID..." />
+            </div>
+
+            <div>
+              <label class="field-label" for="api-key-value-input">Giá trị khóa API (để trống nếu muốn xóa khóa đã lưu)</label>
+              <input id="api-key-value-input" type="password" class="input" autocomplete="off" spellcheck="false" placeholder="Dán khóa API vào đây..." />
+            </div>
+
+            <div id="api-saved-summary" style="font-size: 0.84rem; color: var(--text-muted);"></div>
+            <div id="api-keys-msg" class="inline-msg hidden" role="alert"></div>
+
+            <button id="btn-save-api-key" type="submit" class="btn btn-primary">Lưu khóa API</button>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <!-- Điều hướng dưới đáy trên iPhone 16 -->
+    <nav class="bottom-nav" aria-label="Điều hướng di động">
+      <button type="button" class="bottom-nav-btn" data-route="import" aria-current="page">Nhập từ</button>
+      <button type="button" class="bottom-nav-btn" data-route="lessons">Buổi học</button>
+      <button type="button" class="bottom-nav-btn" data-route="shadowing">Shadowing</button>
+      <button type="button" class="bottom-nav-btn" data-route="sync">Đồng bộ</button>
+    </nav>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
+

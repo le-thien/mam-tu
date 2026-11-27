@@ -1,0 +1,684 @@
+/* ==========================================================================
+   Mầm Từ — Giao diện sản xuất (Mục 1)
+   Tiếng Việt, sáng, gọn, điểm nhấn xanh lá; mobile-first iPhone 16 (390–430px) & Desktop
+   Vùng chạm >= 44x44px, ô nhập >= 16px, không cuộn ngang, hỗ trợ bàn phím ảo & trợ năng
+   ========================================================================== */
+
+:root {
+  --bg: #f7f9f7;
+  --surface: #ffffff;
+  --surface-muted: #f0f4f1;
+  --border: #d5ded7;
+  --border-strong: #94a89a;
+
+  --text: #111827;
+  --text-secondary: #374151;
+  --text-muted: #5b665e;
+
+  --green: #15803d;
+  --green-hover: #166534;
+  --green-soft: #dcfce7;
+  --green-border: #86efac;
+
+  --blue-focus: #1d4ed8;
+  --amber: #b45309;
+  --amber-soft: #fef3c7;
+  --amber-border: #fcd34d;
+  --red: #b91c1c;
+  --red-soft: #fee2e2;
+  --red-border: #fca5a5;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --kb-offset: 0px;
+
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 3px solid var(--blue-focus);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* ==================== BỐ CỤC CHUNG DESKTOP & IPHONE 16 ==================== */
+
+.app-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  min-height: 100dvh;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.sidebar-nav {
+  display: none;
+}
+
+.main-area {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding-top: calc(var(--safe-top) + 14px);
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-bottom: calc(var(--safe-bottom) + var(--kb-offset) + 84px);
+}
+
+/* Khi bàn phím ảo trên iPhone đang mở, thu gọn thanh điều hướng đáy để không che nút chính */
+body.keyboard-open .bottom-nav {
+  transform: translateY(100%);
+  pointer-events: none;
+}
+body.keyboard-open .main-area {
+  padding-bottom: calc(var(--kb-offset) + 20px);
+}
+
+@media (min-width: 840px) {
+  .app-layout {
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 28px;
+    padding: 24px;
+    align-items: start;
+  }
+
+  .sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    position: sticky;
+    top: 24px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 16px 12px;
+  }
+
+  .main-area {
+    margin: 0;
+    padding: 4px 0 40px;
+  }
+
+  .bottom-nav {
+    display: none !important;
+  }
+
+  .mobile-brand-bar {
+    display: none !important;
+  }
+}
+
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+
+.app-brand-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--green);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.95rem;
+}
+
+.app-brand-name {
+  font-size: 1.12rem;
+  font-weight: 800;
+  color: var(--text);
+  margin: 0;
+}
+
+.mobile-brand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+/* Điều hướng Desktop bên trái */
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.96rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-link:hover {
+  background: var(--surface-muted);
+}
+
+.nav-link[aria-current="page"] {
+  background: var(--green-soft);
+  color: var(--green);
+  border-color: var(--green-border);
+  font-weight: 700;
+}
+
+/* Điều hướng đáy trên iPhone 16 (4 mục: Nhập từ · Buổi học · Shadowing · Đồng bộ) */
+.bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: 4px 8px calc(var(--safe-bottom) + 4px);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  transition: transform 0.18s ease;
+}
+
+.bottom-nav-btn {
+  min-height: 48px;
+  min-width: 44px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  padding: 4px 2px;
+}
+
+.bottom-nav-btn[aria-current="page"] {
+  color: var(--green);
+  background: var(--green-soft);
+  border-color: var(--green-border);
+  font-weight: 700;
+}
+
+/* ==================== THÀNH PHẦN CƠ BẢN (VÙNG CHẠM >= 44PX, INPUT >= 16PX) ==================== */
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+}
+
+.stack-sm > * + * { margin-top: 8px; }
+.stack-md > * + * { margin-top: 14px; }
+.stack-lg > * + * { margin-top: 20px; }
+
+.screen-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.screen-title {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.action-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Cụm Xem đáp án · Bỏ qua luôn đi cạnh nhau kể cả khi xuống hàng (Mục 4A.1) */
+.pair-keep-together {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  text-decoration: none;
+  line-height: 1.2;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--green-hover);
+  border-color: var(--green-hover);
+}
+
+.btn-danger {
+  color: var(--red);
+  border-color: var(--red-border);
+  background: var(--surface);
+}
+
+.btn-full {
+  width: 100%;
+}
+
+.field-label {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.input,
+.textarea,
+.select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 16px; /* Chuẩn iPhone >= 16px để Safari không tự zoom */
+  line-height: 1.4;
+}
+
+.textarea {
+  min-height: 92px;
+  resize: vertical;
+}
+
+/* Thông báo ngắn ngay tại nơi phát sinh lỗi / trạng thái */
+.inline-msg {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+
+.inline-msg.error {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red);
+}
+
+.inline-msg.success {
+  background: var(--green-soft);
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+.inline-msg.warn {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber);
+}
+
+/* ==================== THẺ ỨNG VIÊN TỪ VỰNG (MỤC 2.4) ==================== */
+
+.candidates-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.candidate-chip {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.96rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.candidate-chip[aria-pressed="true"] {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green-hover);
+  font-weight: 700;
+}
+
+.candidate-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border-strong);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.candidate-chip[aria-pressed="true"] .candidate-check {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+
+.ocr-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  object-fit: contain;
+  background: var(--surface-muted);
+}
+
+/* ==================== SỔ BUỔI HỌC (MỤC 3) ==================== */
+
+.date-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.date-tab {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.date-tab[aria-selected="true"] {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.notebook-entry {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.notebook-entry:last-child {
+  border-bottom: none;
+}
+
+.notebook-entry.word-form-row {
+  padding-left: 16px;
+  border-left: 3px solid var(--green-border);
+}
+
+.entry-line-main {
+  font-size: 1rem;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.entry-term {
+  font-weight: 800;
+}
+
+.entry-ipa {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-secondary);
+}
+
+.entry-example {
+  margin-top: 4px;
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}
+
+.entry-meta {
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* ==================== SHADOWING & CHẤM PHÁT ÂM (MỤC 4 & 4A) ==================== */
+
+.progress-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.prog-cell {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.prog-cell.status-matched {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green-hover);
+}
+
+.prog-cell.status-mismatch {
+  background: var(--red-soft);
+  border-color: var(--red);
+  color: var(--red);
+}
+
+/* Viền xanh lam đánh dấu câu hiện tại (Mục 4A) */
+.prog-cell.is-current {
+  border: 2.5px solid var(--blue-focus);
+  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.16);
+}
+
+.mask-tokens-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.02rem;
+}
+
+.mask-tok {
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.mask-tok.matched {
+  color: var(--green-hover);
+  background: var(--green-soft);
+  font-weight: 700;
+}
+
+.mask-tok.hinted {
+  color: var(--blue-focus);
+  text-decoration: underline;
+  font-weight: 700;
+}
+
+/* Hiển thị % phát âm dưới từng từ (Mục 4 & 4A.3) */
+.word-scores-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.word-score-card {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 58px;
+}
+
+.score-good {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green-hover);
+}
+
+.score-fair {
+  background: var(--amber-soft);
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.score-poor {
+  background: var(--red-soft);
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.score-omitted {
+  background: var(--surface-muted);
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.score-unscored {
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.toggle-pill[aria-pressed="true"] {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green-hover);
+  font-weight: 700;
+}
+
+.highlight-target {
+  background: var(--green-soft);
+  color: var(--green-hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-weight: 800;
+}
+

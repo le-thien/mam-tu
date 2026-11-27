@@ -1,0 +1,13 @@
+{
+  "name": "mam-tu-pwa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "echo 'Static PWA in frontend/ + Netlify Functions in netlify/functions/'"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0",
+    "@netlify/functions": "^3.0.0"
+  }
+}

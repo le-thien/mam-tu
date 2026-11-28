@@ -10,34 +10,95 @@ Tuân thủ nghiêm ngặt:
 
 from __future__ import annotations
 
+import html
 import json
+import re
 import requests
+
+HTTP_UA_HEADERS = {
+    "User-Agent": "MamTuPWA/1.1 (https://vocab-shan.netlify.app)",
+    "Api-User-Agent": "MamTuPWA/1.1 (https://vocab-shan.netlify.app)",
+    "Accept": "application/json",
+}
+
+MORPH_REDIRECT_RE = re.compile(
+    r"^(?:plural|singular|simple past|past participle|present participle|third-person singular|"
+    r"alternative (?:spelling|form)|archaic|obsolete|dated|dialectal|eye dialect|misspelling)\b",
+    re.IGNORECASE,
+)
+POS_PRIORITY = {"noun": 1, "verb": 2, "adjective": 3, "adverb": 4, "phrase": 5, "idiom": 5, "proper_noun": 6}
+
+
+def _guess_singular_lemma(word: str) -> str:
+    w = (word or "").strip().lower()
+    if not w or " " in w or len(w) <= 3:
+        return ""
+    if w.endswith("ies") and len(w) > 4:
+        return w[:-3] + "y"
+    if re.search(r"(?:ches|shes|xes|zes|sses)$", w):
+        return w[:-2]
+    if w.endswith("ves") and len(w) > 4:
+        return w[:-3] + "f"
+    if w.endswith("s") and not w.endswith(("ss", "us", "is")):
+        return w[:-1]
+    return ""
+
+
+def _strip_html(raw: str) -> str:
+    no_tags = re.sub(r"<[^>]+>", " ", raw or "")
+    return " ".join(html.unescape(no_tags).split()).strip()
+
+
+def _score_def_quality(def_text: str, ex_count: int) -> int:
+    t = (def_text or "").strip()
+    if not t:
+        return -999
+    sc = 0
+    if MORPH_REDIRECT_RE.search(t):
+        sc -= 50
+    if len(t.split()) <= 1:
+        sc -= 25
+    elif len(t) >= 15:
+        sc += 15
+    sc += min(3, ex_count) * 10
+    return sc
 
 
 def _translate_meaning_vi_with_gemini(
     term: str, pos: str, meaning_en: str, api_key: str, model: str = "gemini-2.5-flash"
 ) -> str:
-    if not api_key or not term:
+    clean_term = (term or "").strip()
+    if not api_key or not clean_term:
         return ""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     prompt = (
-        f"Provide a concise, natural Vietnamese dictionary meaning (under 12 words, no quotes, no explanation) "
-        f"for the English term '{term}' ({pos or 'vocabulary'})"
-        + (f" meaning '{meaning_en}'." if meaning_en else ".")
+        f'Hãy cho nghĩa tiếng Việt tự nhiên, đầy đủ, ngắn gọn kiểu từ điển (tối đa 12 từ, CHỈ trả về nghĩa tiếng Việt hoàn chỉnh, '
+        f'không ngoặc kép, không giải thích dài) cho mục từ tiếng Anh "{clean_term}"'
+        + (f" (từ loại: {pos})" if pos else "")
+        + (
+            f' với nghĩa gốc tiếng Anh: "{meaning_en}".'
+            if meaning_en and not MORPH_REDIRECT_RE.search(meaning_en)
+            else "."
+        )
     )
+    gen_cfg: dict = {"temperature": 0.1, "maxOutputTokens": 256}
+    if "2.5" in (model or ""):
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
     try:
         resp = requests.post(
             url,
             json={
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.1, "maxOutputTokens": 60},
+                "generationConfig": gen_cfg,
             },
-            timeout=6,
+            timeout=8,
         )
         if resp.status_code == 200:
             parts = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            txt = " ".join(p.get("text", "") for p in parts).strip().strip('"').strip("'")
-            return txt[:140]
+            txt = " ".join(p.get("text", "") for p in parts).strip()
+            txt = re.sub(r'^["\'“”‘’\-\•\s]+|["\'“”‘’\.\s]+$', "", txt).strip()
+            if txt and txt.lower() != clean_term.lower():
+                return txt[:160]
     except Exception:
         pass
     return ""
@@ -50,15 +111,168 @@ def _translate_meaning_vi_fallback(term: str, meaning_en: str) -> str:
         resp = requests.get(
             "https://api.mymemory.translated.net/get",
             params={"q": term[:120], "langpair": "en|vi"},
-            timeout=4,
+            headers=HTTP_UA_HEADERS,
+            timeout=5,
         )
         if resp.status_code == 200:
             translated = (resp.json().get("responseData", {}).get("translatedText") or "").strip()
-            if translated and translated.lower() != term.lower():
-                return translated
+            if (
+                translated
+                and "mymemory" not in translated.lower()
+                and not re.match(r"^[A-Za-z]+$", translated)
+                and translated.lower() != term.lower()
+            ):
+                return translated[:160]
     except Exception:
         pass
     return ""
+
+
+def _fetch_freedict_raw(query_term: str) -> list | None:
+    try:
+        resp = requests.get(
+            f"https://api.dictionaryapi.dev/api/v2/entries/en/{requests.utils.quote(query_term)}",
+            headers=HTTP_UA_HEADERS,
+            timeout=6,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, list) and data:
+                return data
+    except Exception:
+        pass
+    return None
+
+
+def _fetch_wiktionary_rest_fallback(query_term: str) -> list[dict]:
+    candidates = [query_term]
+    if " " in query_term:
+        title_case = "_".join(w[:1].upper() + w[1:] for w in query_term.split())
+        candidates.extend([title_case, query_term.replace(" ", "_")])
+    for cand in candidates:
+        try:
+            resp = requests.get(
+                f"https://en.wiktionary.org/api/rest_v1/page/definition/{requests.utils.quote(cand)}",
+                headers=HTTP_UA_HEADERS,
+                timeout=6,
+            )
+            if resp.status_code != 200:
+                continue
+            en_list = resp.json().get("en") or []
+            if not isinstance(en_list, list) or not en_list:
+                continue
+            out: list[dict] = []
+            for sec in en_list:
+                pos = (sec.get("partOfSpeech") or "").strip().lower()
+                examples: list[str] = []
+                best_def = ""
+                best_sc = -999
+                for d in sec.get("definitions") or []:
+                    def_clean = _strip_html(d.get("definition") or "")
+                    if not def_clean:
+                        continue
+                    d_exs: list[str] = []
+                    for ex in d.get("examples") or []:
+                        raw_ex = ex if isinstance(ex, str) else (ex.get("example") or "")
+                        ex_clean = _strip_html(raw_ex)
+                        if ex_clean and len(ex_clean) <= 220 and ex_clean not in examples:
+                            examples.append(ex_clean)
+                            d_exs.append(ex_clean)
+                    sc = _score_def_quality(def_clean, len(d_exs))
+                    if sc > best_sc:
+                        best_sc = sc
+                        best_def = def_clean
+                if best_def:
+                    out.append(
+                        {
+                            "term": query_term,
+                            "pos": pos,
+                            "meaning_en": best_def,
+                            "examples": examples[:3],
+                            "_score": best_sc,
+                        }
+                    )
+            if out:
+                return out
+        except Exception:
+            continue
+    return []
+
+
+def _extract_ranked_pos_entries(entries: list[dict], fallback_term: str) -> dict:
+    ipa_gb = ""
+    ipa_us = ""
+    ipa_general = ""
+    audio_gb_url = ""
+    audio_us_url = ""
+    by_pos: dict[str, dict] = {}
+
+    for entry in entries or []:
+        if not ipa_general and entry.get("phonetic"):
+            ipa_general = str(entry["phonetic"]).strip()
+        for ph in entry.get("phonetics") or []:
+            ph_text = (ph.get("text") or "").strip()
+            ph_audio = (ph.get("audio") or "").strip()
+            if ph_text and not ipa_general:
+                ipa_general = ph_text
+            if ph_audio:
+                lower_aud = ph_audio.lower()
+                if ("-uk" in lower_aud or "-gb" in lower_aud or "/uk/" in lower_aud) and not audio_gb_url:
+                    audio_gb_url = ph_audio
+                    if ph_text and not ipa_gb:
+                        ipa_gb = ph_text
+                elif ("-us" in lower_aud or "/us/" in lower_aud) and not audio_us_url:
+                    audio_us_url = ph_audio
+                    if ph_text and not ipa_us:
+                        ipa_us = ph_text
+
+        for m in entry.get("meanings") or []:
+            pos = (m.get("partOfSpeech") or "").strip().lower()
+            defs = m.get("definitions") or []
+            best_def = ""
+            best_sc = -999
+            examples: list[str] = []
+            for d in defs:
+                d_txt = (d.get("definition") or "").strip()
+                ex_txt = (d.get("example") or "").strip()
+                if ex_txt and ex_txt not in examples:
+                    examples.append(ex_txt)
+                if d_txt:
+                    sc = _score_def_quality(d_txt, 1 if ex_txt else 0)
+                    if sc > best_sc:
+                        best_sc = sc
+                        best_def = d_txt
+            if not best_def:
+                continue
+            prev = by_pos.get(pos)
+            merged_ex = list(dict.fromkeys((prev["examples"] if prev else []) + examples))[:3]
+            if not prev or best_sc > prev["_score"]:
+                by_pos[pos] = {
+                    "term": entry.get("word") or fallback_term,
+                    "pos": pos,
+                    "meaning_en": best_def,
+                    "examples": merged_ex,
+                    "_score": best_sc,
+                }
+            else:
+                prev["examples"] = merged_ex
+
+    pos_entries = sorted(
+        by_pos.values(),
+        key=lambda item: (
+            0 if item["_score"] >= 0 else 1,
+            POS_PRIORITY.get(item["pos"], 99),
+            -item["_score"],
+        ),
+    )
+    return {
+        "ipa_gb": ipa_gb,
+        "ipa_us": ipa_us,
+        "ipa_general": ipa_general,
+        "audio_gb_url": audio_gb_url,
+        "audio_us_url": audio_us_url,
+        "pos_entries": pos_entries,
+    }
 
 
 def lookup_term_dictionary(
@@ -92,72 +306,48 @@ def lookup_term_dictionary(
             return ox
 
     # 2. Nguồn mặc định có giấy phép mở: Free Dictionary API / Wiktionary (CC BY-SA 3.0)
-    ipa_gb = ""
-    ipa_us = ""
-    ipa_general = ""
-    audio_gb_url = ""
-    audio_us_url = ""
-    audio_any = ""
-    pos_entries: list[dict] = []
+    raw_entries = _fetch_freedict_raw(clean.lower())
+    parsed = _extract_ranked_pos_entries(raw_entries or [], clean)
 
-    try:
-        resp = requests.get(
-            f"https://api.dictionaryapi.dev/api/v2/entries/en/{requests.utils.quote(clean.lower())}",
-            timeout=6,
-        )
-        if resp.status_code == 200:
-            entries = resp.json()
-            if isinstance(entries, list):
-                for entry in entries:
-                    if not ipa_general and entry.get("phonetic"):
-                        ipa_general = str(entry["phonetic"]).strip()
-                    for ph in entry.get("phonetics") or []:
-                        ph_text = (ph.get("text") or "").strip()
-                        ph_audio = (ph.get("audio") or "").strip()
-                        if ph_text and not ipa_general:
-                            ipa_general = ph_text
-                        if ph_audio:
-                            if not audio_any:
-                                audio_any = ph_audio
-                            lower_aud = ph_audio.lower()
-                            if ("-uk" in lower_aud or "-gb" in lower_aud or "/uk/" in lower_aud) and not audio_gb_url:
-                                audio_gb_url = ph_audio
-                                if ph_text and not ipa_gb:
-                                    ipa_gb = ph_text
-                            elif ("-us" in lower_aud or "/us/" in lower_aud) and not audio_us_url:
-                                audio_us_url = ph_audio
-                                if ph_text and not ipa_us:
-                                    ipa_us = ph_text
+    singular = _guess_singular_lemma(clean)
+    if singular and (
+        not parsed["pos_entries"]
+        or MORPH_REDIRECT_RE.search(parsed["pos_entries"][0]["meaning_en"])
+        or not parsed["pos_entries"][0]["examples"]
+    ):
+        sing_raw = _fetch_freedict_raw(singular)
+        if sing_raw:
+            sing_parsed = _extract_ranked_pos_entries(sing_raw, clean)
+            if not parsed["ipa_gb"] and not parsed["ipa_general"]:
+                parsed["ipa_gb"] = sing_parsed["ipa_gb"]
+                parsed["ipa_us"] = sing_parsed["ipa_us"]
+                parsed["ipa_general"] = sing_parsed["ipa_general"]
+            if sing_parsed["pos_entries"] and (
+                not parsed["pos_entries"] or MORPH_REDIRECT_RE.search(parsed["pos_entries"][0]["meaning_en"])
+            ):
+                parsed["pos_entries"] = [{**pe, "term": clean} for pe in sing_parsed["pos_entries"]]
+            elif (
+                parsed["pos_entries"]
+                and not parsed["pos_entries"][0]["examples"]
+                and sing_parsed["pos_entries"]
+                and sing_parsed["pos_entries"][0]["examples"]
+            ):
+                parsed["pos_entries"][0]["examples"] = sing_parsed["pos_entries"][0]["examples"]
 
-                    for m in entry.get("meanings") or []:
-                        pos = (m.get("partOfSpeech") or "").strip().lower()
-                        defs = m.get("definitions") or []
-                        if not defs:
-                            continue
-                        # Thu thập các câu ví dụ thật có trong từ điển (KHÔNG tạo câu ví dụ giả!)
-                        examples: list[str] = []
-                        primary_def_en = ""
-                        for d in defs:
-                            d_txt = (d.get("definition") or "").strip()
-                            if not primary_def_en and d_txt:
-                                primary_def_en = d_txt
-                            ex_txt = (d.get("example") or "").strip()
-                            if ex_txt and ex_txt not in examples:
-                                examples.append(ex_txt)
-                        if primary_def_en and not any(pe["pos"] == pos for pe in pos_entries):
-                            pos_entries.append(
-                                {
-                                    "term": entry.get("word") or clean,
-                                    "pos": pos,
-                                    "meaning_en": primary_def_en,
-                                    "examples": examples[:3],
-                                }
-                            )
-    except Exception:
-        pass
+    if not parsed["pos_entries"]:
+        wik_entries = _fetch_wiktionary_rest_fallback(clean)
+        if wik_entries:
+            parsed["pos_entries"] = wik_entries
+        elif singular:
+            wik_sing = _fetch_wiktionary_rest_fallback(singular)
+            if wik_sing:
+                parsed["pos_entries"] = [{**pe, "term": clean} for pe in wik_sing]
 
-    final_ipa_gb = ipa_gb or ipa_general
-    final_ipa_us = ipa_us or ipa_general
+    final_ipa_gb = parsed["ipa_gb"] or parsed["ipa_general"]
+    final_ipa_us = parsed["ipa_us"] or parsed["ipa_general"]
+    audio_gb_url = parsed["audio_gb_url"]
+    audio_us_url = parsed["audio_us_url"]
+    pos_entries = parsed["pos_entries"]
 
     if not pos_entries:
         # Không tìm thấy trong từ điển -> trả dữ liệu trống trung thực để người học nhập/sửa thủ công
@@ -165,13 +355,13 @@ def lookup_term_dictionary(
         return {
             "term": clean,
             "pos": "",
-            "ipa_gb": "",
-            "ipa_us": "",
+            "ipa_gb": final_ipa_gb,
+            "ipa_us": final_ipa_us,
             "meaning_vi": vi_guess,
             "meaning_en": "",
             "examples": [],
-            "audio_gb_url": "",
-            "audio_us_url": "",
+            "audio_gb_url": audio_gb_url,
+            "audio_us_url": audio_us_url,
             "source_name": "manual" if not vi_guess else "translated_draft",
             "license_note": (
                 "Chưa có mục từ điển tiếng Anh; nghĩa tiếng Việt do máy gợi ý (có thể sửa thủ công)."
@@ -190,12 +380,12 @@ def lookup_term_dictionary(
     word_forms: list[dict] = []
     for extra in pos_entries[1:4]:
         extra_vi = (
-            _translate_meaning_vi_with_gemini(extra["term"], extra["pos"], extra["meaning_en"], gemini_api_key)
+            _translate_meaning_vi_with_gemini(extra["term"] or clean, extra["pos"], extra["meaning_en"], gemini_api_key)
             or primary_vi
         )
         word_forms.append(
             {
-                "term": extra["term"],
+                "term": extra["term"] or clean,
                 "pos": extra["pos"],
                 "ipa_gb": final_ipa_gb,
                 "ipa_us": final_ipa_us,
@@ -210,7 +400,7 @@ def lookup_term_dictionary(
         )
 
     return {
-        "term": primary["term"] or clean,
+        "term": clean,
         "pos": primary["pos"],
         "ipa_gb": final_ipa_gb,
         "ipa_us": final_ipa_us,

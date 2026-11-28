@@ -814,7 +814,9 @@ function openWordActionPanel(wordObj) {
   $('word-action-title').textContent = `${wordObj.term}${wordObj.pos ? ` (${wordObj.pos})` : ''}`;
   $('edit-word-form').classList.add('hidden');
   showInlineMsg('edit-word-msg', '');
+  showInlineMsg('word-action-msg', '');
 
+  $('edit-word-term').value = wordObj.term || '';
   $('edit-meaning-vi').value = wordObj.meaning_vi || '';
   $('edit-meaning-en').value = wordObj.meaning_en || '';
   $('edit-ipa-gb').value = wordObj.ipa_gb || '';
@@ -1643,6 +1645,36 @@ function bindEvents() {
     startStudySession(flattenLessonItems(lesson));
   });
 
+  $('btn-refresh-lesson-meanings').addEventListener('click', async () => {
+    const lesson = getActiveLesson();
+    if (!lesson) return;
+    if (!navigator.onLine) {
+      showInlineMsg('lesson-refresh-msg', 'Cần kết nối mạng để làm mới nghĩa từ điển.', 'error');
+      return;
+    }
+    const btn = $('btn-refresh-lesson-meanings');
+    btn.disabled = true;
+    btn.textContent = 'Đang tra lại...';
+    showInlineMsg('lesson-refresh-msg', 'Đang tra lại nghĩa đầy đủ, IPA và câu ví dụ cho toàn bộ từ trong buổi học...', 'info');
+    try {
+      const res = await apiRequest('/api/lessons/refresh-dictionary', {
+        method: 'POST',
+        body: { lesson_id: lesson.id }
+      });
+      const idx = lessons.findIndex(l => l.id === res.lesson.id);
+      if (idx >= 0) lessons[idx] = res.lesson;
+      lastSyncedIso = res.synced_at || new Date().toISOString();
+      if (learner) await saveUserCache(learner.user_id, 'lessons', lessons);
+      renderNotebookView();
+      showInlineMsg('lesson-refresh-msg', 'Đã cập nhật đầy đủ nghĩa tiếng Việt, IPA và câu ví dụ!', 'success');
+    } catch (err) {
+      showInlineMsg('lesson-refresh-msg', err.message || 'Chưa làm mới được nghĩa từ điển.', 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Làm mới nghĩa';
+    }
+  });
+
   $('btn-close-word-action').addEventListener('click', () => showLessonsSubView('notebook'));
   $('btn-go-study-item').addEventListener('click', () => {
     if (!selectedWordItem) return;
@@ -1654,6 +1686,62 @@ function bindEvents() {
 
   $('btn-go-voice-item').addEventListener('click', () => {
     if (selectedWordItem) openVoicePractice(selectedWordItem);
+  });
+
+  $('btn-relookup-word').addEventListener('click', async () => {
+    if (!selectedWordItem) return;
+    if (!navigator.onLine) {
+      showInlineMsg('word-action-msg', 'Cần kết nối mạng để tra lại từ điển.', 'error');
+      return;
+    }
+    const btn = $('btn-relookup-word');
+    btn.disabled = true;
+    const editedTerm = $('edit-word-term').value.trim() || selectedWordItem.term;
+    showInlineMsg('word-action-msg', `Đang tra lại từ điển cho "${editedTerm}"...`, 'info');
+    try {
+      const res = await apiRequest('/api/words/relookup', {
+        method: 'POST',
+        body: { word_id: selectedWordItem.id, term: editedTerm }
+      });
+      selectedWordItem = res.word;
+      updateWordInLocalLessons(res.word);
+      openWordActionPanel(res.word);
+      showInlineMsg('word-action-msg', 'Đã cập nhật nghĩa, IPA và câu ví dụ mới nhất!', 'success');
+      renderNotebookView();
+    } catch (err) {
+      showInlineMsg('word-action-msg', err.message || 'Không tra lại được từ điển.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-delete-word').addEventListener('click', async () => {
+    if (!selectedWordItem) return;
+    if (!navigator.onLine) {
+      showInlineMsg('word-action-msg', 'Cần kết nối mạng để xóa mục từ trên máy chủ.', 'error');
+      return;
+    }
+    const btn = $('btn-delete-word');
+    btn.disabled = true;
+    try {
+      const res = await apiRequest('/api/words/delete', {
+        method: 'POST',
+        body: { word_id: selectedWordItem.id }
+      });
+      lessons = res.lessons || [];
+      if (!lessons.some(l => l.id === activeLessonId)) {
+        activeLessonId = lessons[0]?.id || null;
+      }
+      lastSyncedIso = res.synced_at || new Date().toISOString();
+      if (learner) await saveUserCache(learner.user_id, 'lessons', lessons);
+      selectedWordItem = null;
+      showLessonsSubView('notebook');
+      renderNotebookView();
+    } catch (err) {
+      showInlineMsg('word-action-msg', err.message || 'Không xóa được mục từ.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   $('btn-toggle-edit-word').addEventListener('click', () => {
@@ -1669,6 +1757,7 @@ function bindEvents() {
         method: 'POST',
         body: {
           word_id: selectedWordItem.id,
+          term: $('edit-word-term').value.trim() || selectedWordItem.term,
           meaning_vi: $('edit-meaning-vi').value,
           meaning_en: $('edit-meaning-en').value,
           ipa_gb: $('edit-ipa-gb').value,
@@ -1677,6 +1766,7 @@ function bindEvents() {
         }
       });
       selectedWordItem = res.word;
+      $('word-action-title').textContent = `${res.word.term}${res.word.pos ? ` (${res.word.pos})` : ''}`;
       updateWordInLocalLessons(res.word);
       showInlineMsg('edit-word-msg', 'Đã cập nhật nội dung mục từ.', 'success');
       renderNotebookView();

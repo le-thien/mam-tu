@@ -110,10 +110,19 @@ def run_gemini_ocr(image_bytes: bytes, mime_type: str, api_key: str, model: str 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
 
     prompt = (
-        "Extract ALL visible text from this image verbatim, preserving exact line breaks and reading order "
-        "(top to bottom, left to right). Do not translate, summarize, explain, or add markdown code fences. "
+        "Extract ALL visible text from this image verbatim in reading order (top to bottom, left to right). "
+        "If a single button, card, or multiple-choice option wraps across two lines inside the same visual box, "
+        "join that option onto one line separated by a space; keep separate options, stems, and headings on separate lines. "
+        "Do not translate, summarize, explain, or add markdown code fences. "
         "If there is no readable text at all, return an empty string."
     )
+
+    gen_cfg: dict = {
+        "temperature": 0.0,
+        "maxOutputTokens": 4096,
+    }
+    if "2.5" in (model or ""):
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
 
     payload = {
         "contents": [
@@ -124,10 +133,7 @@ def run_gemini_ocr(image_bytes: bytes, mime_type: str, api_key: str, model: str 
                 ]
             }
         ],
-        "generationConfig": {
-            "temperature": 0.0,
-            "maxOutputTokens": 2048,
-        },
+        "generationConfig": gen_cfg,
     }
 
     try:

@@ -61,24 +61,75 @@ FUNCTION_STOPWORDS = {
     "do", "does", "did", "done", "have", "has", "had", "having", "will", "would",
     "can", "could", "shall", "should", "may", "might", "must", "not", "no",
     "what", "which", "who", "whom", "whose", "where", "when", "why", "how",
+    "only", "just", "even", "also", "very", "too", "both", "all", "any", "some", "each", "every", "here", "there",
     "choose", "select", "following", "correct", "answer", "option", "options",
     "question", "questions", "word", "words", "meaning", "closest", "opposite",
     "best", "sentence", "blank",
 }
 
+DANGLING_END_WORDS = {
+    "a", "an", "the", "and", "or", "but", "nor", "of", "to", "in", "on", "at",
+    "by", "for", "with", "from", "into", "onto", "as", "than", "that", "only", "just",
+}
+
+LEADING_FILLER_WORDS = {"only", "just", "even", "also", "both", "all", "the", "a", "an", "and", "or", "but", "nor"}
+
+FIXED_BINOMIALS = {
+    "pros and cons", "trial and error", "back and forth", "up and down", "day and night",
+    "more or less", "sooner or later", "give and take", "black and white", "safe and sound",
+    "peace and quiet", "law and order", "step by step", "side by side", "face to face",
+}
+
 TOKEN_CLEAN_RE = re.compile(r"^[^A-Za-z]+|[^A-Za-z'\-]+$")
-VALID_WORD_OR_PHRASE_RE = re.compile(r"^[A-Za-z][A-Za-z'\-]*(?:\s+[A-Za-z][A-Za-z'\-]*){0,4}$")
+VALID_WORD_OR_PHRASE_RE = re.compile(r"^[A-Za-z][A-Za-z'\-]*(?:\s+[A-Za-z][A-Za-z'\-]*){0,5}$")
 
 
-def _clean_candidate_token(raw: str) -> str:
+def _merge_wrapped_lines(lines: list[str]) -> list[str]:
+    merged: list[str] = []
+    i = 0
+    while i < len(lines):
+        cur = lines[i]
+        while i + 1 < len(lines):
+            nxt = lines[i + 1]
+            if OPTION_PREFIX_RE.match(nxt) or STEM_KEYWORDS_RE.search(nxt) or UI_NOISE_LINE_RE.match(nxt):
+                break
+            cur_words = cur.strip().split()
+            nxt_words = nxt.strip().split()
+            last_w = re.sub(r"[^a-z']", "", (cur_words[-1] if cur_words else "").lower())
+            ends_dangling = last_w in DANGLING_END_WORDS
+            looks_wrapped_title = (
+                len(cur_words) <= 4
+                and len(nxt_words) <= 2
+                and not cur.endswith((".", "?", "!", ":", ";"))
+                and bool(cur_words and re.match(r"^[A-Z][a-z]+$", cur_words[-1]))
+                and bool(nxt_words and re.match(r"^[A-Z][a-z]+$", nxt_words[0]))
+            )
+            if (ends_dangling or looks_wrapped_title) and (len(cur_words) + len(nxt_words) <= 6):
+                cur = f"{cur.strip()} {nxt.strip()}"
+                i += 1
+            else:
+                break
+        merged.append(cur)
+        i += 1
+    return merged
+
+
+def _clean_candidate_token(raw: str, strip_leading_fillers: bool = False) -> str:
     # Bỏ số thứ tự dính đầu, ký tự viền, dấu câu bao quanh
     cleaned = re.sub(r"^\s*\d{1,3}\s*/\s*\d{1,3}\s*", "", raw or "").replace("’", "'")
     cleaned = " ".join(cleaned.strip().split())
     cleaned = TOKEN_CLEAN_RE.sub("", cleaned).strip()
     if not cleaned or not VALID_WORD_OR_PHRASE_RE.match(cleaned):
         return ""
-    # Chuẩn hóa chữ đầu câu phổ biến của đáp án (VD: "Light" -> "light"), giữ nguyên từ viết tắt (IELTS)
     words = cleaned.split()
+    if strip_leading_fillers and len(words) >= 2:
+        while len(words) >= 2 and words[0].lower() in LEADING_FILLER_WORDS:
+            words.pop(0)
+    while len(words) >= 2 and words[-1].lower() in DANGLING_END_WORDS:
+        words.pop()
+    if not words:
+        return ""
+    # Chuẩn hóa chữ đầu câu phổ biến của đáp án (VD: "Light" -> "light"), giữ nguyên từ viết tắt (IELTS)
     if len(words) == 1:
         w = words[0]
         if len(w) <= 1:
@@ -100,18 +151,27 @@ def _split_option_segment(option_body: str) -> list[str]:
     body = re.sub(r"\s*\([^)]*\d+[^)]*\)", "", option_body).strip()
     # Nếu đáp án phân tách bằng dấu phẩy, chấm phẩy hoặc gạch chéo -> tách từng phần
     if re.search(r"[,;/•|]", body):
-        parts = re.split(r"\s*[,;/•|]\s*", body)
+        raw_parts = re.split(r"\s*[,;/•|]\s*", body)
     else:
-        parts = [body]
+        raw_parts = [body]
+
+    parts: list[str] = []
+    for rp in raw_parts:
+        low = re.sub(r"^only\s+", "", rp.strip().lower())
+        if re.search(r"\s+(?:and|or)\s+", rp, flags=re.I) and low not in FIXED_BINOMIALS:
+            parts.extend(re.split(r"\s+(?:and|or)\s+", rp, flags=re.I))
+        else:
+            parts.append(rp)
 
     out: list[str] = []
     for p in parts:
-        p_clean = _clean_candidate_token(p)
+        p_clean = _clean_candidate_token(p, strip_leading_fillers=True)
         if not p_clean:
             continue
         word_count = len(p_clean.split())
         if word_count <= 4:
-            out.append(p_clean)
+            if p_clean.lower() not in FUNCTION_STOPWORDS:
+                out.append(p_clean)
         else:
             # Nếu đáp án là cả một mệnh đề dài, tách các từ vựng nội dung bên trong
             for w in re.findall(r"[A-Za-z][A-Za-z'\-]+", p):
@@ -172,6 +232,8 @@ def extract_vocabulary_candidates(raw_text: str) -> dict:
     if not clean_lines:
         return {"mode": "empty", "candidates": [], "cleaned_lines": []}
 
+    clean_lines = _merge_wrapped_lines(clean_lines)
+
     # Kiểm tra xem ảnh có cấu trúc câu hỏi trắc nghiệm (ít nhất 2 dòng đáp án A/B/C/D hoặc 1/2/3/4) hay không
     option_Matches: list[tuple[int, str]] = []
     for idx, ln in enumerate(clean_lines):
@@ -217,12 +279,18 @@ def extract_vocabulary_candidates(raw_text: str) -> dict:
             ln_body = re.sub(r"^\s*\d{1,3}(?:\s*/\s*\d{1,3})?[\.\)\-\:]?\s*", "", ln).strip()
             if not ln_body or UI_NOISE_LINE_RE.match(ln_body):
                 continue
-            # Nếu dòng là danh sách từ/cụm từ ngắn (<= 4 từ hoặc phân tách bởi phẩy/gạch ngang nghĩa tiếng Việt)
+            # Nếu dòng là câu hỏi hoặc câu dẫn, chỉ trích từ mục tiêu
+            if STEM_KEYWORDS_RE.search(ln_body) or ln_body.endswith("?"):
+                raw_candidates.extend(_extract_stem_targets([ln_body]))
+                continue
+            # Nếu dòng là danh sách từ/cụm từ ngắn (<= 5 từ hoặc phân tách bởi phẩy / and / or)
             left_part = re.split(r"\s+[\-–—:]\s+", ln_body, maxsplit=1)[0].strip()
-            if "," in left_part and all(len(seg.strip().split()) <= 4 for seg in left_part.split(",") if seg.strip()):
+            if ("," in left_part or re.search(r"\s+(?:and|or)\s+", left_part, flags=re.I)) and all(
+                len(seg.strip().split()) <= 4 for seg in re.split(r",|\s+(?:and|or)\s+", left_part, flags=re.I) if seg.strip()
+            ):
                 raw_candidates.extend(_split_option_segment(left_part))
-            elif len(left_part.split()) <= 4 and not left_part.endswith((".", "?", "!")):
-                cand = _clean_candidate_token(left_part)
+            elif len(left_part.split()) <= 5 and not left_part.endswith((".", "?", "!")):
+                cand = _clean_candidate_token(left_part, strip_leading_fillers=True)
                 if cand and cand.lower() not in FUNCTION_STOPWORDS:
                     raw_candidates.append(cand)
             else:

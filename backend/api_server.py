@@ -511,6 +511,7 @@ def create_app_server(config: AppConfig | None = None, db: MamTuDB | None = None
                 updated = database.update_word_content(
                     user_id=uid,
                     word_id=word_id,
+                    term=body.get("term"),
                     meaning_vi=body.get("meaning_vi"),
                     meaning_en=body.get("meaning_en"),
                     ipa_gb=body.get("ipa_gb"),
@@ -518,6 +519,89 @@ def create_app_server(config: AppConfig | None = None, db: MamTuDB | None = None
                     examples=body.get("examples"),
                 )
                 self._send_json(200, {"ok": True, "word": updated})
+                return
+
+            if path == "/api/words/relookup":
+                body = self._read_json_body()
+                word_id = (body.get("word_id") or "").strip()
+                lessons_all = database.list_lessons(uid)
+                found_word = None
+                for ls in lessons_all:
+                    for rw in ls.get("words") or []:
+                        if rw["id"] == word_id:
+                            found_word = rw
+                            break
+                        for wf in rw.get("word_forms") or []:
+                            if wf["id"] == word_id:
+                                found_word = wf
+                                break
+                if not found_word:
+                    raise LookupError("Không tìm thấy mục từ.")
+                target_term = (body.get("term") or found_word["term"] or "").strip()
+                dict_info = lookup_term_dictionary(
+                    term=target_term,
+                    gemini_api_key=cfg.gemini_api_key,
+                    oxford_app_id=cfg.oxford_app_id,
+                    oxford_app_key=cfg.oxford_app_key,
+                )
+                updated = database.update_word_content(
+                    user_id=uid,
+                    word_id=word_id,
+                    term=target_term,
+                    pos=dict_info.get("pos") or found_word.get("pos"),
+                    meaning_vi=dict_info.get("meaning_vi") or found_word.get("meaning_vi"),
+                    meaning_en=dict_info.get("meaning_en") or found_word.get("meaning_en"),
+                    ipa_gb=dict_info.get("ipa_gb") or found_word.get("ipa_gb"),
+                    ipa_us=dict_info.get("ipa_us") or found_word.get("ipa_us"),
+                    examples=dict_info.get("examples") or found_word.get("examples"),
+                    audio_gb_url=dict_info.get("audio_gb_url") or found_word.get("audio_gb_url"),
+                    audio_us_url=dict_info.get("audio_us_url") or found_word.get("audio_us_url"),
+                    source_name=dict_info.get("source_name"),
+                    license_note=dict_info.get("license_note"),
+                )
+                self._send_json(200, {"ok": True, "word": updated, "synced_at": MamTuDB._now_iso()})
+                return
+
+            if path == "/api/words/delete":
+                body = self._read_json_body()
+                word_id = (body.get("word_id") or "").strip()
+                remaining = database.delete_word(user_id=uid, word_id=word_id)
+                self._send_json(200, {"ok": True, "lessons": remaining, "synced_at": MamTuDB._now_iso()})
+                return
+
+            if path == "/api/lessons/refresh-dictionary":
+                body = self._read_json_body()
+                lesson_id = (body.get("lesson_id") or "").strip()
+                detail = database.get_lesson(uid, lesson_id)
+                if not detail:
+                    raise LookupError("Không tìm thấy buổi học.")
+                flat_words = []
+                for rw in detail.get("words") or []:
+                    flat_words.append(rw)
+                    flat_words.extend(rw.get("word_forms") or [])
+                for w_item in flat_words:
+                    d_info = lookup_term_dictionary(
+                        term=w_item["term"],
+                        gemini_api_key=cfg.gemini_api_key,
+                        oxford_app_id=cfg.oxford_app_id,
+                        oxford_app_key=cfg.oxford_app_key,
+                    )
+                    database.update_word_content(
+                        user_id=uid,
+                        word_id=w_item["id"],
+                        pos=d_info.get("pos") or w_item.get("pos"),
+                        meaning_vi=d_info.get("meaning_vi") or w_item.get("meaning_vi"),
+                        meaning_en=d_info.get("meaning_en") or w_item.get("meaning_en"),
+                        ipa_gb=d_info.get("ipa_gb") or w_item.get("ipa_gb"),
+                        ipa_us=d_info.get("ipa_us") or w_item.get("ipa_us"),
+                        examples=d_info.get("examples") or w_item.get("examples"),
+                        audio_gb_url=d_info.get("audio_gb_url") or w_item.get("audio_gb_url"),
+                        audio_us_url=d_info.get("audio_us_url") or w_item.get("audio_us_url"),
+                        source_name=d_info.get("source_name"),
+                        license_note=d_info.get("license_note"),
+                    )
+                refreshed = database.get_lesson(uid, lesson_id)
+                self._send_json(200, {"ok": True, "lesson": refreshed, "synced_at": MamTuDB._now_iso()})
                 return
 
             if path == "/api/study/attempt":

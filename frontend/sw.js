@@ -1,7 +1,7 @@
 // Service Worker cho App Shell của Mầm Từ (Mục 6)
 // Chỉ lưu bộ khung giao diện tĩnh; dữ liệu người học tách riêng trong IndexedDB theo tài khoản.
 
-const CACHE_NAME = 'mam-tu-shell-v2';
+const CACHE_NAME = 'mam-tu-shell-v3';
 const APP_SHELL = [
   '/',
   '/index.html',

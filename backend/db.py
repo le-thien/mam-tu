@@ -580,11 +580,17 @@ class MamTuDB:
         self,
         user_id: str,
         word_id: str,
+        term: str | None = None,
+        pos: str | None = None,
         meaning_vi: str | None = None,
         meaning_en: str | None = None,
         ipa_gb: str | None = None,
         ipa_us: str | None = None,
         examples: list[str] | None = None,
+        audio_gb_url: str | None = None,
+        audio_us_url: str | None = None,
+        source_name: str | None = None,
+        license_note: str | None = None,
     ) -> dict:
         now = self._now_iso()
         with self._lock, self._connect() as conn:
@@ -594,10 +600,17 @@ class MamTuDB:
             if not row:
                 raise LookupError("Không tìm thấy mục từ hoặc bạn không có quyền truy cập.")
 
+            new_term = clean_display_term(term) if (term is not None and term.strip()) else row["term"]
+            new_norm = normalize_term(new_term) or row["normalized_term"]
+            new_pos = pos.strip().lower() if pos is not None else row["pos"]
             m_vi = meaning_vi.strip() if meaning_vi is not None else row["meaning_vi"]
             m_en = meaning_en.strip() if meaning_en is not None else row["meaning_en"]
             i_gb = ipa_gb.strip() if ipa_gb is not None else row["ipa_gb"]
             i_us = ipa_us.strip() if ipa_us is not None else row["ipa_us"]
+            a_gb = audio_gb_url.strip() if audio_gb_url is not None else row["audio_gb_url"]
+            a_us = audio_us_url.strip() if audio_us_url is not None else row["audio_us_url"]
+            s_name = source_name.strip() if source_name is not None else (row["source_name"] or "manual")
+            l_note = license_note.strip() if license_note is not None else row["license_note"]
             ex_list = (
                 [e.strip() for e in examples if e and e.strip()]
                 if examples is not None
@@ -605,14 +618,56 @@ class MamTuDB:
             )
             conn.execute(
                 """UPDATE lesson_words
-                   SET meaning_vi = ?, meaning_en = ?, ipa_gb = ?, ipa_us = ?,
-                       examples_json = ?, source_name = CASE WHEN source_name = '' THEN 'manual' ELSE source_name END,
-                       updated_at = ?
+                   SET term = ?, normalized_term = ?, pos = ?,
+                       meaning_vi = ?, meaning_en = ?, ipa_gb = ?, ipa_us = ?,
+                       examples_json = ?, audio_gb_url = ?, audio_us_url = ?,
+                       source_name = ?, license_note = ?, updated_at = ?
                    WHERE id = ? AND user_id = ?""",
-                (m_vi, m_en, i_gb, i_us, json.dumps(ex_list, ensure_ascii=False), now, word_id, user_id),
+                (
+                    new_term,
+                    new_norm,
+                    new_pos,
+                    m_vi,
+                    m_en,
+                    i_gb,
+                    i_us,
+                    json.dumps(ex_list, ensure_ascii=False),
+                    a_gb,
+                    a_us,
+                    s_name,
+                    l_note,
+                    now,
+                    word_id,
+                    user_id,
+                ),
             )
             updated = conn.execute("SELECT * FROM lesson_words WHERE id = ?", (word_id,)).fetchone()
             return self._serialize_word_row(conn, updated)
+
+    def delete_word(self, user_id: str, word_id: str) -> list[dict]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, lesson_id FROM lesson_words WHERE id = ? AND user_id = ?",
+                (word_id, user_id),
+            ).fetchone()
+            if not row:
+                raise LookupError("Không tìm thấy mục từ cần xóa.")
+            lesson_id = row["lesson_id"]
+            conn.execute(
+                "DELETE FROM lesson_words WHERE (id = ? OR parent_id = ?) AND user_id = ?",
+                (word_id, word_id, user_id),
+            )
+            rem = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM lesson_words WHERE lesson_id = ? AND user_id = ?",
+                (lesson_id, user_id),
+            ).fetchone()
+            if not rem or int(rem["cnt"]) == 0:
+                conn.execute("DELETE FROM lessons WHERE id = ? AND user_id = ?", (lesson_id, user_id))
+            rows = conn.execute(
+                "SELECT * FROM lessons WHERE user_id = ? ORDER BY local_date DESC",
+                (user_id,),
+            ).fetchall()
+            return [self._build_lesson_detail(conn, user_id, r["id"]) for r in rows]
 
     def _serialize_word_row(self, conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         pron_rows = conn.execute(

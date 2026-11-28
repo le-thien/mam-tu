@@ -179,14 +179,67 @@ const STOPWORDS = new Set([
   'as','or','and','but','nor','so','yet','if','than','then','that','this','these','those','it','its','he','she','they','we','you','i',
   'me','him','her','them','us','my','your','his','their','our','do','does','did','done','have','has','had','having','will','would',
   'can','could','shall','should','may','might','must','not','no','what','which','who','whom','whose','where','when','why','how',
+  'only','just','even','also','very','too','both','all','any','some','each','every','here','there',
   'choose','select','following','correct','answer','option','options','question','questions','word','words','meaning','closest','opposite','best','sentence','blank'
 ]);
 
-function cleanCandidateToken(raw) {
+const DANGLING_END_WORDS = new Set([
+  'a','an','the','and','or','but','nor','of','to','in','on','at','by','for','with','from','into','onto','as','than','that','only','just'
+]);
+
+const LEADING_FILLER_WORDS = new Set([
+  'only','just','even','also','both','all','the','a','an','and','or','but','nor'
+]);
+
+const FIXED_BINOMIALS = new Set([
+  'pros and cons','trial and error','back and forth','up and down','day and night',
+  'more or less','sooner or later','give and take','black and white','safe and sound',
+  'peace and quiet','law and order','step by step','side by side','face to face'
+]);
+
+function mergeWrappedLines(lines) {
+  const merged = [];
+  for (let i = 0; i < lines.length; i++) {
+    let cur = lines[i];
+    while (i + 1 < lines.length) {
+      const next = lines[i + 1];
+      if (OPT_PREFIX_RE.test(next) || STEM_KW_RE.test(next) || UI_NOISE_RE.test(next)) break;
+      const curWords = cur.trim().split(/\s+/);
+      const nextWords = next.trim().split(/\s+/);
+      const lastWord = (curWords[curWords.length - 1] || '').toLowerCase().replace(/[^a-z']/g, '');
+      const endsDangling = DANGLING_END_WORDS.has(lastWord);
+      const looksLikeWrappedProperPhrase =
+        curWords.length <= 4 &&
+        nextWords.length <= 2 &&
+        !/[.?!:;]$/.test(cur) &&
+        /^[A-Z][a-z]+$/.test(curWords[curWords.length - 1] || '') &&
+        /^[A-Z][a-z]+$/.test(nextWords[0] || '');
+      if ((endsDangling || looksLikeWrappedProperPhrase) && curWords.length + nextWords.length <= 6) {
+        cur = `${cur.trim()} ${next.trim()}`;
+        i += 1;
+      } else {
+        break;
+      }
+    }
+    merged.push(cur);
+  }
+  return merged;
+}
+
+function cleanCandidateToken(raw, stripLeadingFillers = false) {
   let c = (raw || '').replace(/^\s*\d{1,3}\s*\/\s*\d{1,3}\s*/, '').replace(/’/g, "'");
   c = c.trim().replace(/\s+/g, ' ').replace(/^[^A-Za-z]+|[^A-Za-z'\-]+$/g, '').trim();
   if (!c || !VALID_PHRASE_RE.test(c)) return '';
-  const words = c.split(' ');
+  let words = c.split(' ');
+  if (stripLeadingFillers && words.length >= 2) {
+    while (words.length >= 2 && LEADING_FILLER_WORDS.has(words[0].toLowerCase())) {
+      words.shift();
+    }
+  }
+  while (words.length >= 2 && DANGLING_END_WORDS.has(words[words.length - 1].toLowerCase())) {
+    words.pop();
+  }
+  if (!words.length) return '';
   if (words.length === 1) {
     const w = words[0];
     if (w.length <= 1) return '';
@@ -197,13 +250,22 @@ function cleanCandidateToken(raw) {
 
 function splitOptionSegment(body) {
   const cleanBody = body.replace(/\s*\([^)]*\d+[^)]*\)/g, '').trim();
-  const parts = /[,;/•|]/.test(cleanBody) ? cleanBody.split(/\s*[,;/•|]\s*/) : [cleanBody];
+  const rawParts = /[,;/•|]/.test(cleanBody) ? cleanBody.split(/\s*[,;/•|]\s*/) : [cleanBody];
+  const parts = [];
+  for (const rp of rawParts) {
+    const low = rp.trim().toLowerCase().replace(/^only\s+/, '');
+    if (/\s+(?:and|or)\s+/i.test(rp) && !FIXED_BINOMIALS.has(low)) {
+      parts.push(...rp.split(/\s+(?:and|or)\s+/i));
+    } else {
+      parts.push(rp);
+    }
+  }
   const out = [];
   for (const p of parts) {
-    const cand = cleanCandidateToken(p);
+    const cand = cleanCandidateToken(p, true);
     if (!cand) continue;
     if (cand.split(' ').length <= 4) {
-      out.push(cand);
+      if (!STOPWORDS.has(cand.toLowerCase())) out.push(cand);
     } else {
       for (const m of p.match(/[A-Za-z][A-Za-z'\-]+/g) || []) {
         const ml = m.toLowerCase();
@@ -243,12 +305,13 @@ function extractStemTargets(stemLines) {
 }
 
 export function extractVocabularyCandidates(rawText) {
-  const cleanLines = (rawText || '')
+  const initialLines = (rawText || '')
     .split(/\r?\n/)
     .map(l => l.trim())
     .filter(l => l && !UI_NOISE_RE.test(l));
 
-  if (!cleanLines.length) return { mode: 'empty', candidates: [] };
+  if (!initialLines.length) return { mode: 'empty', candidates: [] };
+  const cleanLines = mergeWrappedLines(initialLines);
 
   const optionMatches = [];
   cleanLines.forEach((ln, idx) => {
@@ -270,11 +333,15 @@ export function extractVocabularyCandidates(rawText) {
     for (const ln of cleanLines) {
       const body = ln.replace(/^\s*\d{1,3}(?:\s*\/\s*\d{1,3})?[\.\)\-\:]?\s*/, '').trim();
       if (!body || UI_NOISE_RE.test(body)) continue;
+      if (STEM_KW_RE.test(body) || body.endsWith('?')) {
+        rawCandidates.push(...extractStemTargets([body]));
+        continue;
+      }
       const left = body.split(/\s+[\-–—:]\s+/)[0].trim();
-      if (left.includes(',') && left.split(',').every(s => s.trim().split(/\s+/).length <= 4)) {
+      if ((left.includes(',') || /\s+(?:and|or)\s+/i.test(left)) && left.split(/,|\s+(?:and|or)\s+/i).every(s => s.trim().split(/\s+/).length <= 4)) {
         rawCandidates.push(...splitOptionSegment(left));
-      } else if (left.split(/\s+/).length <= 4 && !/[\.\?\!]$/.test(left)) {
-        const c = cleanCandidateToken(left);
+      } else if (left.split(/\s+/).length <= 5 && !/[\.\?\!]$/.test(left)) {
+        const c = cleanCandidateToken(left, true);
         if (c && !STOPWORDS.has(c.toLowerCase())) rawCandidates.push(c);
       } else {
         for (const tok of body.match(/[A-Za-z][A-Za-z'\-]+/g) || []) {

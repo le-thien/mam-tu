@@ -309,6 +309,9 @@ def _transcribe_via_gemini(audio_bytes: bytes, mime_type: str, api_key: str, mod
         "Transcribe the spoken English audio verbatim. Output ONLY the exact English words spoken by the speaker. "
         "Do NOT correct grammar, do NOT guess unuttered words, and if no clear English speech is audible, output an empty string."
     )
+    gen_cfg: dict = {"temperature": 0.0, "maxOutputTokens": 1024}
+    if "2.5" in (model or ""):
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
     try:
         resp = requests.post(
             url,
@@ -321,7 +324,7 @@ def _transcribe_via_gemini(audio_bytes: bytes, mime_type: str, api_key: str, mod
                         ]
                     }
                 ],
-                "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+                "generationConfig": gen_cfg,
             },
             timeout=20,
         )

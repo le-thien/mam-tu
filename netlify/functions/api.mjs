@@ -199,89 +199,278 @@ async function getAuthenticatedUser(req, context, checkCsrf = false) {
 
 // ==================== TRA TỪ ĐIỂN & GEMINI ADAPTERS ====================
 
+const HTTP_UA_HEADERS = {
+  'User-Agent': 'MamTuPWA/1.1 (https://vocab-shan.netlify.app)',
+  'Api-User-Agent': 'MamTuPWA/1.1 (https://vocab-shan.netlify.app)',
+  Accept: 'application/json'
+};
+
+function geminiGenConfig(model, opts = {}) {
+  const cfg = { ...opts };
+  if (String(model || '').includes('2.5')) {
+    cfg.thinkingConfig = { thinkingBudget: 0 };
+  }
+  return cfg;
+}
+
+const MORPH_REDIRECT_RE = /^(?:plural|singular|simple past|past participle|present participle|third-person singular|alternative (?:spelling|form)|archaic|obsolete|dated|dialectal|eye dialect|misspelling)\b/i;
+const POS_PRIORITY = { noun: 1, verb: 2, adjective: 3, adverb: 4, phrase: 5, idiom: 5, proper_noun: 6 };
+
+function guessSingularLemma(word) {
+  const w = String(word || '').trim().toLowerCase();
+  if (!w || w.includes(' ') || w.length <= 3) return '';
+  if (w.endsWith('ies') && w.length > 4) return w.slice(0, -3) + 'y';
+  if (/(?:ches|shes|xes|zes|sses)$/.test(w)) return w.slice(0, -2);
+  if (w.endsWith('ves') && w.length > 4) return w.slice(0, -3) + 'f';
+  if (w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') && !w.endsWith('is')) return w.slice(0, -1);
+  return '';
+}
+
+function stripHtmlTags(html) {
+  return String(html || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreDefQuality(defText, exCount) {
+  const t = String(defText || '').trim();
+  if (!t) return -999;
+  let score = 0;
+  if (MORPH_REDIRECT_RE.test(t)) score -= 50;
+  if (t.split(/\s+/).length <= 1) score -= 25;
+  else if (t.length >= 15) score += 15;
+  score += Math.min(3, exCount) * 10;
+  return score;
+}
+
 async function translateVi(term, pos, meaningEn, geminiKey, model) {
-  if (geminiKey && term) {
+  const cleanTerm = String(term || '').trim();
+  if (!cleanTerm) return '';
+  if (geminiKey) {
     try {
-      const prompt = `Provide a concise, natural Vietnamese dictionary meaning (under 12 words, no quotes) for the English term '${term}' (${pos || 'vocabulary'})${meaningEn ? ` meaning '${meaningEn}'` : ''}.`;
+      const prompt =
+        `Hãy cho nghĩa tiếng Việt tự nhiên, đầy đủ, ngắn gọn kiểu từ điển (tối đa 12 từ, CHỈ trả về nghĩa tiếng Việt hoàn chỉnh, không đặt trong dấu ngoặc kép, không giải thích dài) cho mục từ tiếng Anh "${cleanTerm}"` +
+        (pos ? ` (từ loại: ${pos})` : '') +
+        (meaningEn && !MORPH_REDIRECT_RE.test(meaningEn) ? ` với nghĩa gốc tiếng Anh: "${meaningEn}".` : '.');
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.1, maxOutputTokens: 60 }
+          generationConfig: geminiGenConfig(model, { temperature: 0.1, maxOutputTokens: 256 })
         })
       });
       if (r.ok) {
         const j = await r.json();
-        const txt = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(' ').trim().replace(/^["']|["']$/g, '');
-        if (txt) return txt.slice(0, 140);
+        let txt = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(' ').trim();
+        txt = txt.replace(/^["'“”‘’\-\•\s]+|["'“”‘’\.\s]+$/g, '').trim();
+        if (txt && txt.toLowerCase() !== cleanTerm.toLowerCase()) return txt.slice(0, 160);
       }
     } catch {}
   }
   try {
-    const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(term.slice(0, 120))}&langpair=en|vi`);
+    const r = await fetch(
+      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(cleanTerm.slice(0, 120))}&langpair=en|vi`,
+      { headers: HTTP_UA_HEADERS }
+    );
     if (r.ok) {
       const j = await r.json();
       const tr = (j.responseData?.translatedText || '').trim();
-      if (tr && tr.toLowerCase() !== term.toLowerCase()) return tr;
+      const isAsciiSingleWord = /^[A-Za-z]+$/.test(tr);
+      if (tr && !/mymemory/i.test(tr) && !isAsciiSingleWord && tr.toLowerCase() !== cleanTerm.toLowerCase()) {
+        return tr.slice(0, 160);
+      }
     }
   } catch {}
   return '';
 }
 
-async function lookupDictionary(term, sec) {
-  const clean = String(term || '').trim().replace(/\s+/g, ' ');
-  let ipaGb = '', ipaUs = '', ipaGen = '', audGb = '', audUs = '';
-  const posEntries = [];
-
+async function fetchFreeDictRaw(queryTerm) {
   try {
-    const r = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean.toLowerCase())}`);
+    const r = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(queryTerm)}`, {
+      headers: HTTP_UA_HEADERS
+    });
     if (r.ok) {
-      const entries = await r.json();
-      if (Array.isArray(entries)) {
-        for (const entry of entries) {
-          if (!ipaGen && entry.phonetic) ipaGen = String(entry.phonetic).trim();
-          for (const ph of entry.phonetics || []) {
-            const pt = (ph.text || '').trim();
-            const pa = (ph.audio || '').trim();
-            if (pt && !ipaGen) ipaGen = pt;
-            if (pa) {
-              const low = pa.toLowerCase();
-              if ((low.includes('-uk') || low.includes('-gb') || low.includes('/uk/')) && !audGb) {
-                audGb = pa;
-                if (pt && !ipaGb) ipaGb = pt;
-              } else if ((low.includes('-us') || low.includes('/us/')) && !audUs) {
-                audUs = pa;
-                if (pt && !ipaUs) ipaUs = pt;
-              }
+      const data = await r.json();
+      if (Array.isArray(data) && data.length) return data;
+    }
+  } catch {}
+  return null;
+}
+
+async function fetchWiktionaryRestFallback(queryTerm) {
+  const candidates = [queryTerm];
+  if (queryTerm.includes(' ')) {
+    const titleCase = queryTerm.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join('_');
+    candidates.push(titleCase, queryTerm.replace(/\s+/g, '_'));
+  }
+  for (const cand of candidates) {
+    try {
+      const r = await fetch(`https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(cand)}`, {
+        headers: HTTP_UA_HEADERS
+      });
+      if (!r.ok) continue;
+      const j = await r.json();
+      const enList = j?.en;
+      if (!Array.isArray(enList) || !enList.length) continue;
+      const out = [];
+      for (const sec of enList) {
+        const pos = String(sec.partOfSpeech || '').trim().toLowerCase();
+        const examples = [];
+        let bestDef = '';
+        let bestSc = -999;
+        for (const d of sec.definitions || []) {
+          const defClean = stripHtmlTags(d.definition || '');
+          if (!defClean) continue;
+          const dExs = [];
+          for (const ex of d.examples || []) {
+            const exClean = stripHtmlTags(typeof ex === 'string' ? ex : ex?.example || '');
+            if (exClean && exClean.length <= 220 && !examples.includes(exClean)) {
+              examples.push(exClean);
+              dExs.push(exClean);
             }
           }
-          for (const m of entry.meanings || []) {
-            const pos = (m.partOfSpeech || '').trim().toLowerCase();
-            const defs = m.definitions || [];
-            let defEn = '';
-            const examples = [];
-            for (const d of defs) {
-              if (!defEn && d.definition) defEn = d.definition.trim();
-              if (d.example && !examples.includes(d.example.trim())) examples.push(d.example.trim());
-            }
-            if (defEn && !posEntries.some(e => e.pos === pos)) {
-              posEntries.push({ term: entry.word || clean, pos, meaning_en: defEn, examples: examples.slice(0, 3) });
-            }
+          const sc = scoreDefQuality(defClean, dExs.length);
+          if (sc > bestSc) {
+            bestSc = sc;
+            bestDef = defClean;
           }
+        }
+        if (bestDef) {
+          out.push({ term: queryTerm, pos, meaning_en: bestDef, examples: examples.slice(0, 3), _score: bestSc });
+        }
+      }
+      if (out.length) return out;
+    } catch {}
+  }
+  return [];
+}
+
+function extractRankedPosEntries(entries, fallbackTerm) {
+  let ipaGb = '', ipaUs = '', ipaGen = '', audGb = '', audUs = '';
+  const byPos = new Map();
+
+  for (const entry of entries || []) {
+    if (!ipaGen && entry.phonetic) ipaGen = String(entry.phonetic).trim();
+    for (const ph of entry.phonetics || []) {
+      const pt = (ph.text || '').trim();
+      const pa = (ph.audio || '').trim();
+      if (pt && !ipaGen) ipaGen = pt;
+      if (pa) {
+        const low = pa.toLowerCase();
+        if ((low.includes('-uk') || low.includes('-gb') || low.includes('/uk/')) && !audGb) {
+          audGb = pa;
+          if (pt && !ipaGb) ipaGb = pt;
+        } else if ((low.includes('-us') || low.includes('/us/')) && !audUs) {
+          audUs = pa;
+          if (pt && !ipaUs) ipaUs = pt;
         }
       }
     }
-  } catch {}
+    for (const m of entry.meanings || []) {
+      const pos = (m.partOfSpeech || '').trim().toLowerCase();
+      const defs = m.definitions || [];
+      let bestDef = '';
+      let bestSc = -999;
+      const examples = [];
+      for (const d of defs) {
+        const dt = (d.definition || '').trim();
+        const ex = (d.example || '').trim();
+        if (ex && !examples.includes(ex)) examples.push(ex);
+        if (dt) {
+          const sc = scoreDefQuality(dt, ex ? 1 : 0);
+          if (sc > bestSc) {
+            bestSc = sc;
+            bestDef = dt;
+          }
+        }
+      }
+      if (!bestDef) continue;
+      const prev = byPos.get(pos);
+      const mergedEx = prev ? [...new Set([...prev.examples, ...examples])].slice(0, 3) : examples.slice(0, 3);
+      if (!prev || bestSc > prev._score) {
+        byPos.set(pos, {
+          term: entry.word || fallbackTerm,
+          pos,
+          meaning_en: bestDef,
+          examples: mergedEx,
+          _score: bestSc
+        });
+      } else {
+        prev.examples = mergedEx;
+      }
+    }
+  }
 
-  const finalGb = ipaGb || ipaGen;
-  const finalUs = ipaUs || ipaGen;
+  const posEntries = Array.from(byPos.values()).sort((a, b) => {
+    if ((b._score >= 0) !== (a._score >= 0)) return b._score - a._score;
+    const pa = POS_PRIORITY[a.pos] || 99;
+    const pb = POS_PRIORITY[b.pos] || 99;
+    if (pa !== pb) return pa - pb;
+    return b._score - a._score;
+  });
+
+  return { ipaGb, ipaUs, ipaGen, audGb, audUs, posEntries };
+}
+
+async function lookupDictionary(term, sec) {
+  const clean = String(term || '').trim().replace(/\s+/g, ' ');
+  if (!clean) {
+    return {
+      term: '', pos: '', ipa_gb: '', ipa_us: '', meaning_vi: '', meaning_en: '', examples: [],
+      audio_gb_url: '', audio_us_url: '', source_name: 'manual', license_note: 'Chưa có dữ liệu từ điển', word_forms: []
+    };
+  }
+
+  let rawEntries = await fetchFreeDictRaw(clean.toLowerCase());
+  let parsed = extractRankedPosEntries(rawEntries || [], clean);
+
+  // Nếu từ đang ở dạng số nhiều (VD: planets, galaxies) và mục từ chỉ ghi "plural of ..." hoặc rỗng -> mượn giải nghĩa & câu ví dụ thật từ từ gốc số ít
+  const singular = guessSingularLemma(clean);
+  if (singular && (!parsed.posEntries.length || MORPH_REDIRECT_RE.test(parsed.posEntries[0].meaning_en) || !parsed.posEntries[0].examples.length)) {
+    const singRaw = await fetchFreeDictRaw(singular);
+    if (singRaw) {
+      const singParsed = extractRankedPosEntries(singRaw, clean);
+      if (!parsed.ipaGb && !parsed.ipaGen) {
+        parsed.ipaGb = singParsed.ipaGb;
+        parsed.ipaUs = singParsed.ipaUs;
+        parsed.ipaGen = singParsed.ipaGen;
+      }
+      if (singParsed.posEntries.length && (!parsed.posEntries.length || MORPH_REDIRECT_RE.test(parsed.posEntries[0].meaning_en))) {
+        parsed.posEntries = singParsed.posEntries.map(pe => ({ ...pe, term: clean }));
+      } else if (parsed.posEntries.length && !parsed.posEntries[0].examples.length && singParsed.posEntries[0]?.examples?.length) {
+        parsed.posEntries[0].examples = singParsed.posEntries[0].examples;
+      }
+    }
+  }
+
+  // Dự phòng trực tiếp qua Wiktionary REST API chính thức (hỗ trợ cả cụm danh từ riêng như Milky Way)
+  if (!parsed.posEntries.length) {
+    const wikEntries = await fetchWiktionaryRestFallback(clean);
+    if (wikEntries.length) {
+      parsed.posEntries = wikEntries;
+    } else if (singular) {
+      const wikSing = await fetchWiktionaryRestFallback(singular);
+      if (wikSing.length) parsed.posEntries = wikSing.map(pe => ({ ...pe, term: clean }));
+    }
+  }
+
+  const finalGb = parsed.ipaGb || parsed.ipaGen;
+  const finalUs = parsed.ipaUs || parsed.ipaGen;
+  const { audGb, audUs, posEntries } = parsed;
 
   if (!posEntries.length) {
     const vi = await translateVi(clean, '', '', sec.GEMINI_API_KEY, sec.GEMINI_MODEL);
     return {
-      term: clean, pos: '', ipa_gb: '', ipa_us: '', meaning_vi: vi, meaning_en: '', examples: [],
-      audio_gb_url: '', audio_us_url: '',
+      term: clean, pos: '', ipa_gb: finalGb, ipa_us: finalUs, meaning_vi: vi, meaning_en: '', examples: [],
+      audio_gb_url: audGb, audio_us_url: audUs,
       source_name: vi ? 'translated_draft' : 'manual',
       license_note: vi ? 'Chưa có mục từ điển EN; nghĩa VI gợi ý tự động (có thể sửa).' : 'Chưa có dữ liệu từ điển — vui lòng bổ sung thủ công.',
       word_forms: []
@@ -292,9 +481,9 @@ async function lookupDictionary(term, sec) {
   const primaryVi = await translateVi(clean, primary.pos, primary.meaning_en, sec.GEMINI_API_KEY, sec.GEMINI_MODEL);
   const wordForms = [];
   for (const ex of posEntries.slice(1, 3)) {
-    const exVi = (await translateVi(ex.term, ex.pos, ex.meaning_en, sec.GEMINI_API_KEY, sec.GEMINI_MODEL)) || primaryVi;
+    const exVi = (await translateVi(ex.term || clean, ex.pos, ex.meaning_en, sec.GEMINI_API_KEY, sec.GEMINI_MODEL)) || primaryVi;
     wordForms.push({
-      term: ex.term, pos: ex.pos, ipa_gb: finalGb, ipa_us: finalUs,
+      term: ex.term || clean, pos: ex.pos, ipa_gb: finalGb, ipa_us: finalUs,
       meaning_vi: exVi, meaning_en: ex.meaning_en, examples: ex.examples,
       audio_gb_url: audGb, audio_us_url: audUs,
       source_name: 'Free Dictionary API / Wiktionary',
@@ -303,7 +492,7 @@ async function lookupDictionary(term, sec) {
   }
 
   return {
-    term: primary.term || clean, pos: primary.pos, ipa_gb: finalGb, ipa_us: finalUs,
+    term: clean, pos: primary.pos, ipa_gb: finalGb, ipa_us: finalUs,
     meaning_vi: primaryVi, meaning_en: primary.meaning_en, examples: primary.examples,
     audio_gb_url: audGb, audio_us_url: audUs,
     source_name: 'Free Dictionary API / Wiktionary',
@@ -420,7 +609,7 @@ async function assessSpeechServer({ audioBase64, mimeType, referenceText, locale
             { inline_data: { mime_type: cleanMime, data: audioBase64 } }
           ]
         }],
-        generationConfig: { temperature: 0, maxOutputTokens: 256 }
+        generationConfig: geminiGenConfig(sec.GEMINI_MODEL, { temperature: 0, maxOutputTokens: 1024 })
       })
     });
     if (r.ok) {
@@ -472,7 +661,7 @@ async function generateShadowingForDate(localDate, learnedTerms, usedTitles, sec
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.4, responseMimeType: 'application/json', maxOutputTokens: 3000 }
+            generationConfig: geminiGenConfig(sec.GEMINI_MODEL, { temperature: 0.4, responseMimeType: 'application/json', maxOutputTokens: 8192 })
           })
         });
         if (!r.ok) continue;
@@ -767,11 +956,13 @@ export default async (req, context) => {
         body: JSON.stringify({
           contents: [{
             parts: [
-              { text: 'Extract ALL visible text from this image verbatim, preserving exact line breaks and reading order. Do not translate, summarize, or add code fences.' },
+              {
+                text: 'Extract ALL visible text from this image verbatim in reading order (top to bottom, left to right). If a single button, card, or multiple-choice option wraps across two lines inside the same visual box, join that option onto one line separated by a space; keep separate options, stems, and headings on separate lines. Do not translate, summarize, or add code fences.'
+              },
               { inline_data: { mime_type: mime, data: b64 } }
             ]
           }],
-          generationConfig: { temperature: 0, maxOutputTokens: 2048 }
+          generationConfig: geminiGenConfig(sec.GEMINI_MODEL, { temperature: 0, maxOutputTokens: 4096 })
         })
       });
       if (!gRes.ok) return errRes(502, 'OCR_PROVIDER_ERROR', `Dịch vụ Gemini OCR trả về mã lỗi ${gRes.status}. Vui lòng kiểm tra khóa API.`);
@@ -833,11 +1024,25 @@ export default async (req, context) => {
         uState.lessons.unshift(lesson);
       }
 
+      const cleanTermStrings = [];
+      const seenSaveNorm = new Set();
       for (const rawT of terms) {
         const tStr = typeof rawT === 'string' ? rawT.trim() : String(rawT?.term || '').trim();
         if (!tStr) continue;
         const norm = tStr.toLowerCase().replace(/\s+/g, ' ');
-        const dict = await lookupDictionary(tStr, sec);
+        if (seenSaveNorm.has(norm)) continue;
+        seenSaveNorm.add(norm);
+        cleanTermStrings.push({ tStr, norm });
+      }
+
+      const dictResults = [];
+      for (let i = 0; i < cleanTermStrings.length; i += 5) {
+        const chunk = cleanTermStrings.slice(i, i + 5);
+        const looked = await Promise.all(chunk.map(item => lookupDictionary(item.tStr, sec)));
+        chunk.forEach((item, idx) => dictResults.push({ ...item, dict: looked[idx] }));
+      }
+
+      for (const { tStr, norm, dict } of dictResults) {
         const existing = lesson.words.find(w => w.normalized_term === norm);
         if (!existing) {
           const rootId = crypto.randomUUID();
@@ -886,6 +1091,15 @@ export default async (req, context) => {
             pronunciation_history: [],
             word_forms: forms
           });
+        } else {
+          if (dict.meaning_vi) existing.meaning_vi = dict.meaning_vi;
+          if (dict.meaning_en) existing.meaning_en = dict.meaning_en;
+          if (dict.pos) existing.pos = dict.pos;
+          if (dict.ipa_gb) existing.ipa_gb = dict.ipa_gb;
+          if (dict.ipa_us) existing.ipa_us = dict.ipa_us;
+          if (dict.examples?.length) existing.examples = dict.examples;
+          if (dict.audio_gb_url) existing.audio_gb_url = dict.audio_gb_url;
+          if (dict.audio_us_url) existing.audio_us_url = dict.audio_us_url;
         }
       }
 
@@ -913,10 +1127,24 @@ export default async (req, context) => {
       return null;
     };
 
+    const recalcLessonCounts = lesson => {
+      lesson.total_items = (lesson.words || []).reduce((acc, w) => acc + 1 + (w.word_forms?.length || 0), 0);
+      lesson.completed_items = (lesson.words || []).reduce(
+        (acc, w) => acc + (w.completed_round >= 3 ? 1 : 0) + (w.word_forms || []).filter(f => f.completed_round >= 3).length,
+        0
+      );
+      lesson.updated_at = new Date().toISOString();
+    };
+
     if (method === 'POST' && path === '/api/words/update') {
       const body = await req.json();
       const hit = findWordById(String(body.word_id || ''));
       if (!hit) return errRes(404, 'NOT_FOUND', 'Không tìm thấy mục từ.');
+      if (body.term !== undefined && String(body.term).trim()) {
+        const cleanT = String(body.term).trim().replace(/\s+/g, ' ');
+        hit.word.term = cleanT;
+        hit.word.normalized_term = cleanT.toLowerCase();
+      }
       if (body.meaning_vi !== undefined) hit.word.meaning_vi = String(body.meaning_vi).trim();
       if (body.meaning_en !== undefined) hit.word.meaning_en = String(body.meaning_en).trim();
       if (body.ipa_gb !== undefined) hit.word.ipa_gb = String(body.ipa_gb).trim();
@@ -924,6 +1152,88 @@ export default async (req, context) => {
       if (Array.isArray(body.examples)) hit.word.examples = body.examples.map(s => String(s).trim()).filter(Boolean);
       await saveUserState(uid, uState);
       return jsonRes(200, { ok: true, word: hit.word });
+    }
+
+    if (method === 'POST' && path === '/api/words/relookup') {
+      const body = await req.json();
+      const hit = findWordById(String(body.word_id || ''));
+      if (!hit) return errRes(404, 'NOT_FOUND', 'Không tìm thấy mục từ.');
+      const targetTerm = String(body.term || hit.word.term || '').trim().replace(/\s+/g, ' ');
+      if (!targetTerm) return errRes(400, 'EMPTY_TERM', 'Từ cần tra không được để trống.');
+      const dict = await lookupDictionary(targetTerm, sec);
+      hit.word.term = targetTerm;
+      hit.word.normalized_term = targetTerm.toLowerCase();
+      if (dict.pos) hit.word.pos = dict.pos;
+      if (dict.ipa_gb) hit.word.ipa_gb = dict.ipa_gb;
+      if (dict.ipa_us) hit.word.ipa_us = dict.ipa_us;
+      if (dict.meaning_vi) hit.word.meaning_vi = dict.meaning_vi;
+      if (dict.meaning_en) hit.word.meaning_en = dict.meaning_en;
+      if (dict.examples?.length) hit.word.examples = dict.examples;
+      if (dict.audio_gb_url) hit.word.audio_gb_url = dict.audio_gb_url;
+      if (dict.audio_us_url) hit.word.audio_us_url = dict.audio_us_url;
+      hit.word.source_name = dict.source_name;
+      hit.word.license_note = dict.license_note;
+      await saveUserState(uid, uState);
+      return jsonRes(200, { ok: true, word: hit.word, lesson: hit.lesson, synced_at: new Date().toISOString() });
+    }
+
+    if (method === 'POST' && path === '/api/words/delete') {
+      const body = await req.json();
+      const targetId = String(body.word_id || '');
+      let targetLesson = null;
+      for (const l of uState.lessons) {
+        const rootIdx = (l.words || []).findIndex(w => w.id === targetId);
+        if (rootIdx >= 0) {
+          l.words.splice(rootIdx, 1);
+          targetLesson = l;
+          break;
+        }
+        for (const w of l.words || []) {
+          const fIdx = (w.word_forms || []).findIndex(wf => wf.id === targetId);
+          if (fIdx >= 0) {
+            w.word_forms.splice(fIdx, 1);
+            targetLesson = l;
+            break;
+          }
+        }
+        if (targetLesson) break;
+      }
+      if (!targetLesson) return errRes(404, 'NOT_FOUND', 'Không tìm thấy mục từ cần xóa.');
+      recalcLessonCounts(targetLesson);
+      uState.lessons = uState.lessons.filter(l => (l.words || []).length > 0);
+      await saveUserState(uid, uState);
+      return jsonRes(200, { ok: true, lessons: uState.lessons, synced_at: new Date().toISOString() });
+    }
+
+    if (method === 'POST' && path === '/api/lessons/refresh-dictionary') {
+      const body = await req.json();
+      const lesson = uState.lessons.find(l => l.id === String(body.lesson_id || ''));
+      if (!lesson) return errRes(404, 'NOT_FOUND', 'Không tìm thấy buổi học.');
+      const allTargets = [];
+      for (const w of lesson.words || []) {
+        allTargets.push(w);
+        for (const wf of w.word_forms || []) allTargets.push(wf);
+      }
+      for (let i = 0; i < allTargets.length; i += 5) {
+        const chunk = allTargets.slice(i, i + 5);
+        const dicts = await Promise.all(chunk.map(item => lookupDictionary(item.term, sec)));
+        chunk.forEach((item, idx) => {
+          const d = dicts[idx];
+          if (d.pos) item.pos = d.pos;
+          if (d.ipa_gb) item.ipa_gb = d.ipa_gb;
+          if (d.ipa_us) item.ipa_us = d.ipa_us;
+          if (d.meaning_vi) item.meaning_vi = d.meaning_vi;
+          if (d.meaning_en) item.meaning_en = d.meaning_en;
+          if (d.examples?.length) item.examples = d.examples;
+          if (d.audio_gb_url) item.audio_gb_url = d.audio_gb_url;
+          if (d.audio_us_url) item.audio_us_url = d.audio_us_url;
+          item.source_name = d.source_name;
+          item.license_note = d.license_note;
+        });
+      }
+      recalcLessonCounts(lesson);
+      await saveUserState(uid, uState);
+      return jsonRes(200, { ok: true, lesson, synced_at: new Date().toISOString() });
     }
 
     if (method === 'POST' && path === '/api/study/attempt') {

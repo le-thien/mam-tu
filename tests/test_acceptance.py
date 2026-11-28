@@ -618,6 +618,101 @@ class MamTuAcceptanceTests(unittest.TestCase):
         # Khôi phục gemini_api_key rỗng cho môi trường test
         sess.post(f"{self.base_url}/api/settings/api-keys", json={"key_name": "GEMINI_API_KEY", "key_value": ""})
 
+    def test_wrapped_ocr_options_and_refresh_relookup_delete_word(self) -> None:
+        # 1. Đáp án bị ngắt dòng trong nút bấm ("Only the Milky\nWay", "Only stars and\ngalaxies")
+        wrapped_ocr = (
+            "Which objects belong to our solar system?\n"
+            "Only the Milky\n"
+            "Way\n"
+            "Only stars and\n"
+            "galaxies\n"
+            "Earth, Sun, and planets"
+        )
+        extracted = extract_vocabulary_candidates(wrapped_ocr)
+        terms = [c["term"] for c in extracted["candidates"]]
+        self.assertEqual(terms, ["milky way", "stars", "galaxies", "earth", "sun", "planets"])
+        self.assertNotIn("only the milky", terms)
+        self.assertNotIn("only stars and", terms)
+
+        # 2. Kiểm tra Làm mới nghĩa cả buổi, Tra lại từ điển từng từ (kèm sửa tên từ) và Xóa mục từ thừa
+        sess, _, _ = self._register_client("fixmeaning@example.com")
+        r_save = sess.post(
+            f"{self.base_url}/api/lessons/save-words",
+            json={
+                "terms": [
+                    {"term": "only the milky", "meaning_vi": "Dải Ng"},
+                    {"term": "only stars and", "meaning_vi": "Chỉ có"},
+                    {"term": "earth", "meaning_vi": "Hành"},
+                ],
+                "skip_dictionary": True,
+                "operation_id": "op-broken-seed-1",
+            },
+        )
+        self.assertEqual(r_save.status_code, 200)
+        lesson = r_save.json()["lesson"]
+        words_by_term = {w["term"]: w for w in lesson["words"]}
+
+        # Xóa mảnh từ thừa "only stars and"
+        r_del = sess.post(
+            f"{self.base_url}/api/words/delete",
+            json={"word_id": words_by_term["only stars and"]["id"]},
+        )
+        self.assertEqual(r_del.status_code, 200)
+        self.assertEqual(len(r_del.json()["lessons"][0]["words"]), 2)
+
+        with patch("backend.api_server.lookup_term_dictionary") as mock_lookup:
+            def _fake_lookup(term: str, **kwargs):
+                if term.lower() == "milky way":
+                    return {
+                        "term": "Milky Way",
+                        "pos": "proper noun",
+                        "ipa_gb": "/ˌmɪlki ˈweɪ/",
+                        "ipa_us": "/ˌmɪlki ˈweɪ/",
+                        "meaning_vi": "dải Ngân Hà",
+                        "meaning_en": "The galaxy that contains our Solar System.",
+                        "examples": ["The Milky Way stretches across the night sky."],
+                        "audio_gb_url": "",
+                        "audio_us_url": "",
+                        "source_name": "Free Dictionary API / Wiktionary",
+                        "license_note": "Wiktionary CC BY-SA 3.0",
+                        "word_forms": [],
+                    }
+                return {
+                    "term": "earth",
+                    "pos": "noun",
+                    "ipa_gb": "/ɜːθ/",
+                    "ipa_us": "/ɝːθ/",
+                    "meaning_vi": "Trái Đất",
+                    "meaning_en": "The third planet from the Sun.",
+                    "examples": ["The Earth revolves around the Sun."],
+                    "audio_gb_url": "",
+                    "audio_us_url": "",
+                    "source_name": "Free Dictionary API / Wiktionary",
+                    "license_note": "Wiktionary CC BY-SA 3.0",
+                    "word_forms": [],
+                }
+
+            mock_lookup.side_effect = _fake_lookup
+
+            # Đổi "only the milky" -> "Milky Way" và bấm Tra lại từ điển
+            r_relookup = sess.post(
+                f"{self.base_url}/api/words/relookup",
+                json={"word_id": words_by_term["only the milky"]["id"], "term": "Milky Way"},
+            )
+            self.assertEqual(r_relookup.status_code, 200)
+            self.assertEqual(r_relookup.json()["word"]["meaning_vi"], "dải Ngân Hà")
+
+            # Bấm Làm mới nghĩa toàn bộ buổi học -> "earth: Hành" được cập nhật thành "Trái Đất" + IPA + ví dụ
+            r_refresh = sess.post(
+                f"{self.base_url}/api/lessons/refresh-dictionary",
+                json={"lesson_id": lesson["id"]},
+            )
+            self.assertEqual(r_refresh.status_code, 200)
+            refreshed_words = {w["term"].lower(): w for w in r_refresh.json()["lesson"]["words"]}
+            self.assertEqual(refreshed_words["earth"]["meaning_vi"], "Trái Đất")
+            self.assertEqual(refreshed_words["earth"]["ipa_us"], "/ɝːθ/")
+            self.assertEqual(len(refreshed_words["earth"]["examples"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

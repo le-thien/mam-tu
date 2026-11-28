@@ -184,9 +184,14 @@
                   <strong id="current-lesson-heading" style="font-size: 1.06rem;">Buổi học</strong>
                   <div id="current-lesson-stats" style="font-size: 0.86rem; color: var(--text-muted);"></div>
                 </div>
-                <!-- Một hành động chính trên sổ buổi học -->
-                <button id="btn-study-all-lesson" type="button" class="btn btn-primary">Học từ buổi này</button>
+                <!-- Một hành động chính trên sổ buổi học + nút phụ Làm mới nghĩa -->
+                <div class="action-group">
+                  <button id="btn-refresh-lesson-meanings" type="button" class="btn">Làm mới nghĩa</button>
+                  <button id="btn-study-all-lesson" type="button" class="btn btn-primary">Học từ buổi này</button>
+                </div>
               </div>
+
+              <div id="lesson-refresh-msg" class="inline-msg hidden" role="alert"></div>
 
               <div id="notebook-words-list"></div>
 
@@ -204,11 +209,18 @@
           <div class="action-group">
             <button id="btn-go-study-item" type="button" class="btn btn-primary">Học từ (3 lượt nhớ lại)</button>
             <button id="btn-go-voice-item" type="button" class="btn">Luyện đọc BE/AE</button>
+            <button id="btn-relookup-word" type="button" class="btn">Tra lại từ điển</button>
             <button id="btn-toggle-edit-word" type="button" class="btn">Bổ sung / sửa nội dung</button>
+            <button id="btn-delete-word" type="button" class="btn btn-danger">Xóa mục từ</button>
           </div>
+          <div id="word-action-msg" class="inline-msg hidden" role="alert"></div>
 
-          <!-- Biểu mẫu sửa nghĩa / IPA / câu ví dụ thủ công -->
+          <!-- Biểu mẫu sửa từ / nghĩa / IPA / câu ví dụ thủ công -->
           <form id="edit-word-form" class="stack-sm hidden">
+            <div>
+              <label class="field-label" for="edit-word-term">Từ hoặc cụm từ tiếng Anh</label>
+              <input id="edit-word-term" type="text" class="input" placeholder="Nhập từ hoặc cụm từ..." />
+            </div>
             <div>
               <label class="field-label" for="edit-meaning-vi">Nghĩa tiếng Việt</label>
               <input id="edit-meaning-vi" type="text" class="input" placeholder="Nhập nghĩa tiếng Việt..." />

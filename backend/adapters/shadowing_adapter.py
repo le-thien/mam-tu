@@ -403,6 +403,14 @@ Strict requirements:
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_api_key}"
 
+    gen_cfg: dict = {
+        "temperature": 0.4,
+        "responseMimeType": "application/json",
+        "maxOutputTokens": 8192,
+    }
+    if "2.5" in (model or ""):
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+
     # Thử gọi tối đa 2 lần (1 lần chính + 1 lần thử lại theo đúng Mục 4A)
     for _attempt in range(2):
         try:
@@ -410,11 +418,7 @@ Strict requirements:
                 url,
                 json={
                     "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.4,
-                        "responseMimeType": "application/json",
-                        "maxOutputTokens": 3000,
-                    },
+                    "generationConfig": gen_cfg,
                 },
                 timeout=18,
             )
